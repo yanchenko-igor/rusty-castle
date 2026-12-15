@@ -3,7 +3,7 @@
 //! Shakmaty is the ordinary-chess rule authority. Its types stay behind this
 //! boundary so the application and presentation do not depend on its API.
 
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Fen};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Fen, san::San};
 
 use crate::Error;
 
@@ -41,5 +41,43 @@ impl Position {
             )
             .map_err(|_| Error::IllegalMove(text.to_owned()))?;
         Ok(Self { chess })
+    }
+
+    pub fn play_san(&self, text: &str) -> Result<Self, Error> {
+        let san: San = text
+            .parse()
+            .map_err(|_| Error::IllegalMove(text.to_owned()))?;
+        let chess = self
+            .chess
+            .clone()
+            .play(
+                san.to_move(&self.chess)
+                    .map_err(|_| Error::IllegalMove(text.to_owned()))?,
+            )
+            .map_err(|_| Error::IllegalMove(text.to_owned()))?;
+        Ok(Self { chess })
+    }
+
+    /// Piece placement as 64 entries, rank 8 first, file a first.
+    pub fn squares(&self) -> Vec<Option<(char, bool)>> {
+        let board = self.chess.board();
+        let mut out = Vec::with_capacity(64);
+        for rank in (0..8).rev() {
+            for file in 0..8 {
+                let square = shakmaty::Square::new(rank * 8 + file);
+                out.push(board.piece_at(square).map(|piece| {
+                    let letter = match piece.role {
+                        shakmaty::Role::Pawn => 'p',
+                        shakmaty::Role::Knight => 'n',
+                        shakmaty::Role::Bishop => 'b',
+                        shakmaty::Role::Rook => 'r',
+                        shakmaty::Role::Queen => 'q',
+                        shakmaty::Role::King => 'k',
+                    };
+                    (letter, piece.color == shakmaty::Color::White)
+                }));
+            }
+        }
+        out
     }
 }

@@ -19,6 +19,12 @@ impl Session {
         Ok(())
     }
 
+    pub fn play_san_move(&mut self, text: &str) -> Result<(), Error> {
+        self.accepted = self.accepted.play_san(text)?;
+        self.inspected = None;
+        Ok(())
+    }
+
     pub fn inspected_position(&self) -> &Position {
         self.inspected.as_ref().unwrap_or(&self.accepted)
     }
@@ -37,5 +43,9 @@ impl Session {
         self.accepted = position;
         self.inspected = None;
         Ok(())
+    }
+
+    pub fn status_text(&self) -> String {
+        self.accepted.fen()
     }
 }
