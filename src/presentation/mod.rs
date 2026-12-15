@@ -8,11 +8,14 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, DrawingArea, ListBox, Orientation, ScrolledWindow};
 
+use crate::adapters::engines::Protocol;
 use crate::application::Session;
+use crate::application::engine_session::EngineSession;
 
 const APP_ID: &str = "local.forgejo.igor.RsBoard";
 
 type Shared = Rc<RefCell<Session>>;
+type EngineSlot = Rc<RefCell<Option<EngineSession>>>;
 
 pub fn run() -> gtk::glib::ExitCode {
     let app = Application::builder().application_id(APP_ID).build();
@@ -41,6 +44,8 @@ fn build_ui(app: &Application) {
         .placeholder_text("Move (e2e4 or Nf3)")
         .build();
 
+    let engine_slot: EngineSlot = Rc::new(RefCell::new(None));
+
     let refresh = {
         let session = session.clone();
         let board = board.clone();
@@ -54,10 +59,55 @@ fn build_ui(app: &Application) {
         })
     };
 
+    // After a human move, ask the engine to reply.
+    let ask_engine = {
+        let session = session.clone();
+        let engine_slot = engine_slot.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        Rc::new(move || {
+            let mut slot = engine_slot.borrow_mut();
+            let Some(engine) = slot.as_mut() else {
+                return;
+            };
+            let position = session.borrow().accepted_position().clone();
+            if let Err(error) = engine.request_move(&position) {
+                status.set_text(&format!("engine: {error}"));
+                return;
+            }
+            let engine_slot = engine_slot.clone();
+            let session = session.clone();
+            let refresh = refresh.clone();
+            let status = status.clone();
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                let result = {
+                    let slot = engine_slot.borrow();
+                    slot.as_ref().and_then(|engine| engine.poll_move())
+                };
+                match result {
+                    Some(Ok(mv)) => {
+                        let applied = session.borrow_mut().play_coordinate_move(&mv);
+                        match applied {
+                            Ok(()) => refresh(),
+                            Err(error) => status.set_text(&format!("engine move {mv}: {error}")),
+                        }
+                        gtk::glib::ControlFlow::Break
+                    }
+                    Some(Err(error)) => {
+                        status.set_text(&format!("engine: {error}"));
+                        gtk::glib::ControlFlow::Break
+                    }
+                    None => gtk::glib::ControlFlow::Continue,
+                }
+            });
+        })
+    };
+
     {
         let session = session.clone();
         let refresh = refresh.clone();
         let status = status.clone();
+        let ask_engine = ask_engine.clone();
         entry.connect_activate(move |entry| {
             let text = entry.text().to_string();
             let result = {
@@ -70,6 +120,7 @@ fn build_ui(app: &Application) {
                 Ok(()) => {
                     entry.set_text("");
                     refresh();
+                    ask_engine();
                 }
                 Err(error) => status.set_text(&format!("{error}")),
             }
@@ -93,6 +144,7 @@ fn build_ui(app: &Application) {
         let refresh = refresh.clone();
         let status = status.clone();
         let board_for_click = board.clone();
+        let ask_engine = ask_engine.clone();
         let selected: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
         let click = gtk::GestureClick::new();
         click.connect_pressed(move |_, _, x, y| {
@@ -122,7 +174,10 @@ fn build_ui(app: &Application) {
                             .or_else(|_| session.play_san_move(&text))
                     };
                     match result {
-                        Ok(()) => refresh(),
+                        Ok(()) => {
+                            refresh();
+                            ask_engine();
+                        }
                         Err(error) => status.set_text(&format!("{error}")),
                     }
                 }
@@ -174,9 +229,42 @@ fn build_ui(app: &Application) {
     file_bar.append(&open_button);
     file_bar.append(&save_button);
 
+    let engine_bar = gtk::Box::new(Orientation::Horizontal, 4);
+    let engine_entry = gtk::Entry::builder()
+        .placeholder_text("Engine command")
+        .hexpand(true)
+        .build();
+    let engine_button = gtk::Button::with_label("Start UCI");
+    engine_bar.append(&engine_entry);
+    engine_bar.append(&engine_button);
+
+    {
+        let engine_slot = engine_slot.clone();
+        let status = status.clone();
+        let engine_entry = engine_entry.clone();
+        engine_button.connect_clicked(move |_| {
+            let program = engine_entry.text().to_string();
+            if program.trim().is_empty() {
+                status.set_text("enter an engine command");
+                return;
+            }
+            let mut parts = program.split_whitespace();
+            let Some(binary) = parts.next() else { return };
+            let args: Vec<&str> = parts.collect();
+            match EngineSession::launch(binary, &args, Protocol::Uci) {
+                Ok(engine) => {
+                    *engine_slot.borrow_mut() = Some(engine);
+                    status.set_text(&format!("engine started: {binary}"));
+                }
+                Err(error) => status.set_text(&format!("engine: {error}")),
+            }
+        });
+    }
+
     let side = gtk::Box::new(Orientation::Vertical, 6);
     side.set_width_request(220);
     side.append(&file_bar);
+    side.append(&engine_bar);
     side.append(&nav);
     side.append(&move_scroll);
 

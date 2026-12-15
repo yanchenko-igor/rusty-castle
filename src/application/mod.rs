@@ -1,5 +1,7 @@
 //! Commands own accepted state; widgets will submit intent.
 
+pub mod engine_session;
+
 use crate::{Error, adapters::notation, domain::Position};
 
 /// One accepted move in the game tree.

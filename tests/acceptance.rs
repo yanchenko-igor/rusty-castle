@@ -1,10 +1,7 @@
 //! Acceptance seeds, intentionally RED until behavior is implemented.
 use rs_board::{
     Error,
-    adapters::{
-        engines::{Protocol, initialization_commands},
-        notation,
-    },
+    adapters::{engines::Protocol, notation},
     application::Session,
 };
 
@@ -49,16 +46,13 @@ fn fn03_rejected_import_reports_error_and_preserves_game() {
 
 #[test]
 fn en02_native_uci_initialization() {
-    assert_eq!(
-        initialization_commands(Protocol::Uci).expect("UCI initialization"),
-        ["uci"]
-    );
+    assert_eq!(Protocol::Uci.initialization_commands(), ["uci"]);
 }
 
 #[test]
 fn en01_cecp_feature_negotiation() {
     assert_eq!(
-        initialization_commands(Protocol::Cecp).expect("CECP initialization"),
+        Protocol::Cecp.initialization_commands(),
         ["xboard", "protover 2"]
     );
 }

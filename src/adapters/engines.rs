@@ -1,4 +1,12 @@
-//! Protocol state machines will share process lifecycle infrastructure.
+//! Engine process lifecycle and protocol state machines.
+//!
+//! UCI and CECP share process management but keep separate protocol logic.
+//! All blocking I/O happens on a worker thread; the UI receives events.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 
 use crate::Error;
 
@@ -8,9 +16,113 @@ pub enum Protocol {
     Cecp,
 }
 
-pub fn initialization_commands(protocol: Protocol) -> Result<Vec<String>, Error> {
-    Ok(match protocol {
-        Protocol::Uci => vec!["uci".into()],
-        Protocol::Cecp => vec!["xboard".into(), "protover 2".into()],
-    })
+impl Protocol {
+    pub fn initialization_commands(self) -> Vec<&'static str> {
+        match self {
+            Self::Uci => vec!["uci"],
+            Self::Cecp => vec!["xboard", "protover 2"],
+        }
+    }
+}
+
+/// Events emitted by a running engine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineEvent {
+    Line(String),
+    Exited(Option<i32>),
+    Failed(String),
+}
+
+/// A launched engine process with a background reader.
+pub struct Engine {
+    child: Child,
+    stdin: ChildStdin,
+    events: Receiver<EngineEvent>,
+    protocol: Protocol,
+}
+
+impl Engine {
+    /// Launches an engine and sends its protocol initialization commands.
+    pub fn launch(program: &str, args: &[&str], protocol: Protocol) -> Result<Self, Error> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| Error::InvalidInput(format!("launch failed: {error}")))?;
+
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::InvalidInput("engine stdin unavailable".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::InvalidInput("engine stdout unavailable".into()))?;
+
+        let (sender, events) = mpsc::channel();
+        spawn_reader(stdout, sender);
+
+        let mut engine = Self {
+            child,
+            stdin,
+            events,
+            protocol,
+        };
+        for command in protocol.initialization_commands() {
+            engine.send(command)?;
+        }
+        Ok(engine)
+    }
+
+    pub fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+
+    /// Sends one line to the engine.
+    pub fn send(&mut self, line: &str) -> Result<(), Error> {
+        writeln!(self.stdin, "{line}")
+            .and_then(|()| self.stdin.flush())
+            .map_err(|error| Error::InvalidInput(format!("engine write failed: {error}")))
+    }
+
+    /// Non-blocking poll for the next engine event.
+    pub fn try_recv(&self) -> Option<EngineEvent> {
+        self.events.try_recv().ok()
+    }
+
+    /// Blocks until the next event or the engine closes its output.
+    pub fn recv(&self) -> Option<EngineEvent> {
+        self.events.recv().ok()
+    }
+
+    /// Terminates the engine and reaps it.
+    pub fn shutdown(mut self) -> Result<(), Error> {
+        let _ = self.child.kill();
+        self.child
+            .wait()
+            .map(|_| ())
+            .map_err(|error| Error::InvalidInput(format!("engine wait failed: {error}")))
+    }
+}
+
+fn spawn_reader(stdout: std::process::ChildStdout, sender: Sender<EngineEvent>) {
+    thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines() {
+            match line {
+                Ok(line) => {
+                    if sender.send(EngineEvent::Line(line)).is_err() {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    let _ = sender.send(EngineEvent::Failed(error.to_string()));
+                    return;
+                }
+            }
+        }
+        let _ = sender.send(EngineEvent::Exited(None));
+    });
 }
