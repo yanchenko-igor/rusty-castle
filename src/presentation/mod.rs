@@ -237,6 +237,32 @@ fn build_ui(app: &Application) {
     }
     nav.append(&revert_button);
 
+    let restart_button = gtk::Button::with_label("Restart");
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        restart_button.connect_clicked(move |_| {
+            session.borrow_mut().restart();
+            refresh();
+            status.set_text("game restarted");
+        });
+    }
+    nav.append(&restart_button);
+
+    let new_button = gtk::Button::with_label("New");
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        new_button.connect_clicked(move |_| {
+            session.borrow_mut().new_game();
+            refresh();
+            status.set_text("new game");
+        });
+    }
+    nav.append(&new_button);
+
     let move_scroll = ScrolledWindow::builder()
         .child(&moves)
         .vexpand(true)

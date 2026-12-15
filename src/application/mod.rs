@@ -130,6 +130,30 @@ impl Session {
         Ok(())
     }
 
+    /// Starts a fresh game from the standard starting position.
+    ///
+    /// Clears the move history, any variation, and the clock.
+    pub fn new_game(&mut self) {
+        self.start = Position::default();
+        self.accepted = Position::default();
+        self.history.clear();
+        self.inspected = None;
+        self.variation = None;
+        self.clock = None;
+    }
+
+    /// Restarts the current game from its starting position.
+    ///
+    /// Keeps the start position (including any edited setup) but discards all
+    /// moves, variations, and the clock.
+    pub fn restart(&mut self) {
+        self.accepted = self.start.clone();
+        self.history.clear();
+        self.inspected = None;
+        self.variation = None;
+        self.clock = None;
+    }
+
     pub fn import_fen(&mut self, text: &str) -> Result<(), Error> {
         let position = notation::parse_fen(text)?;
         self.start = position.clone();
