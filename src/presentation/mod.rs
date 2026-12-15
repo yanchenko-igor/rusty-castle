@@ -355,6 +355,8 @@ fn build_ui(app: &Application) {
     // Tournament panel: create a round-robin from comma-separated names.
     let active_tournament: Rc<RefCell<Option<crate::application::tournament::Tournament>>> =
         Rc::new(RefCell::new(None));
+    let tournament_progress: Rc<RefCell<crate::application::tournament::Progress>> =
+        Rc::new(RefCell::new(crate::application::tournament::Progress::new()));
     let tournament_bar = gtk::Box::new(Orientation::Horizontal, 4);
     let tournament_entry = gtk::Entry::builder()
         .placeholder_text("Players: A, B, C")
@@ -444,6 +446,7 @@ fn build_ui(app: &Application) {
         let tournament_label = tournament_label.clone();
         let status = status.clone();
         let active_tournament = active_tournament.clone();
+        let tournament_progress = tournament_progress.clone();
         let run_tournament_button = run_tournament_button.clone();
         tournament_button.connect_clicked(move |_| {
             let text = tournament_entry.text().to_string();
@@ -475,15 +478,21 @@ fn build_ui(app: &Application) {
                 lines.push(format!("... and {} more", schedule.len() - 8));
             }
             tournament_label.set_text(&lines.join("\n"));
-            status.set_text("tournament created");
+            status.set_text("tournament created — press Run to play the first game");
             *active_tournament.borrow_mut() = Some(tournament);
+            // A new tournament starts with no results.
+            *tournament_progress.borrow_mut() = crate::application::tournament::Progress::new();
             run_tournament_button.set_sensitive(true);
         });
     }
 
-    // Running the tournament plays every scheduled game between engines.
+    // Running the tournament plays the next unplayed game, one at a time.
+    //
+    // Progress is kept between clicks, so each press advances the tournament
+    // by one game instead of restarting it.
     {
         let active_tournament = active_tournament.clone();
+        let tournament_progress = tournament_progress.clone();
         let tournament_label = tournament_label.clone();
         let status = status.clone();
         let engine_entry = engine_entry.clone();
@@ -501,6 +510,20 @@ fn build_ui(app: &Application) {
                 return;
             }
 
+            let schedule = tournament.schedule();
+            let next = {
+                let progress = tournament_progress.borrow();
+                schedule
+                    .iter()
+                    .find(|pairing| !progress.is_completed(pairing))
+                    .cloned()
+            };
+            let Some(pairing) = next else {
+                status.set_text("tournament complete");
+                run_button.set_sensitive(false);
+                return;
+            };
+
             let settings = crate::application::tournament_runner::GameSettings {
                 white: engine.clone(),
                 black: engine,
@@ -508,55 +531,78 @@ fn build_ui(app: &Application) {
                 depth: 4,
                 max_moves: 300,
             };
-            let schedule = tournament.schedule();
-            let mut progress = crate::application::tournament::Progress::new();
 
-            // Play on a worker thread so the window stays responsive.
+            // Play one game on a worker thread so the window stays responsive.
             let (sender, receiver) = std::sync::mpsc::channel();
+            let pairing_for_worker = pairing.clone();
             std::thread::spawn(move || {
-                let result = crate::application::tournament_runner::run_tournament(
-                    &settings,
-                    &mut progress,
-                    &schedule,
-                    |pairing, result| {
-                        let _ = sender.send((pairing.clone(), result));
-                    },
-                );
-                let _ = sender.send((
-                    crate::application::tournament::Pairing {
-                        round: 0,
-                        white: String::new(),
-                        black: String::new(),
-                    },
-                    match result {
-                        Ok(()) => crate::application::tournament::GameResult::Draw,
-                        Err(_) => crate::application::tournament::GameResult::Draw,
-                    },
-                ));
+                let result = crate::application::tournament_runner::play_game(&settings);
+                let _ = sender.send((pairing_for_worker, result));
             });
 
             let tournament_label = tournament_label.clone();
             let status_for_timer = status.clone();
             let run_button_for_timer = run_button.clone();
-            let mut lines: Vec<String> = Vec::new();
+            let tournament_progress = tournament_progress.clone();
+            let tournament_for_timer = tournament.clone();
             gtk::glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
-                while let Ok((pairing, result)) = receiver.try_recv() {
-                    if pairing.round == 0 {
-                        // Sentinel: the run finished.
-                        run_button_for_timer.set_sensitive(true);
-                        status_for_timer.set_text("tournament finished");
-                        return gtk::glib::ControlFlow::Break;
+                let Ok((pairing, result)) = receiver.try_recv() else {
+                    return gtk::glib::ControlFlow::Continue;
+                };
+
+                let mut progress = tournament_progress.borrow_mut();
+                let line = match result {
+                    Ok(game_result) => {
+                        let _ = progress.record(pairing.clone(), game_result);
+                        format!(
+                            "{} - {}: {}",
+                            pairing.white,
+                            pairing.black,
+                            describe_result(game_result)
+                        )
                     }
+                    Err(error) => {
+                        format!("{} - {}: failed ({error})", pairing.white, pairing.black)
+                    }
+                };
+
+                let schedule = tournament_for_timer.schedule();
+                let remaining = schedule
+                    .iter()
+                    .filter(|pairing| !progress.is_completed(pairing))
+                    .count();
+                let standings = progress.standings(&tournament_for_timer.participants);
+
+                let mut lines = vec![line];
+                lines.push(String::new());
+                lines.push("Standings:".to_owned());
+                for standing in &standings {
                     lines.push(format!(
-                        "{} - {}: {:?}",
-                        pairing.white, pairing.black, result
+                        "  {}  {:.1}  ({}+{}={})",
+                        standing.participant,
+                        standing.points,
+                        standing.wins,
+                        standing.draws,
+                        standing.losses
                     ));
-                    tournament_label.set_text(&lines.join("\n"));
                 }
-                gtk::glib::ControlFlow::Continue
+                lines.push(String::new());
+                if remaining == 0 {
+                    lines.push("Tournament complete.".to_owned());
+                    run_button_for_timer.set_sensitive(false);
+                    status_for_timer.set_text("tournament complete");
+                } else {
+                    lines.push(format!(
+                        "{remaining} game(s) remaining. Press Run for the next."
+                    ));
+                    run_button_for_timer.set_sensitive(true);
+                    status_for_timer.set_text("game finished");
+                }
+                tournament_label.set_text(&lines.join("\n"));
+                gtk::glib::ControlFlow::Break
             });
             run_button.set_sensitive(false);
-            status.set_text("tournament running");
+            status.set_text(&format!("playing {} - {}", pairing.white, pairing.black));
         });
     }
 
@@ -967,6 +1013,16 @@ fn square_name(index: usize) -> String {
     let file = (b'a' + (index % 8) as u8) as char;
     let rank = (b'8' - (index / 8) as u8) as char;
     format!("{file}{rank}")
+}
+
+/// Human-readable tournament result.
+fn describe_result(result: crate::application::tournament::GameResult) -> &'static str {
+    use crate::application::tournament::GameResult;
+    match result {
+        GameResult::WhiteWin => "1-0",
+        GameResult::BlackWin => "0-1",
+        GameResult::Draw => "1/2-1/2",
+    }
 }
 
 /// Points the variant dropdown at the session's actual variant.
