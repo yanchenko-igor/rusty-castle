@@ -149,7 +149,9 @@ fn build_ui(app: &Application) {
             let result = {
                 let mut session = session.borrow_mut();
                 // While inspecting history, a move starts a variation.
-                if session.inspected_index().is_some() {
+                if session.variant().is_some() {
+                    session.play_variant_move(&text)
+                } else if session.inspected_index().is_some() {
                     session.play_variation_move(&text)
                 } else {
                     session
@@ -338,6 +340,14 @@ fn build_ui(app: &Application) {
     let games_dropdown = gtk::DropDown::from_strings(&["(no collection)"]);
     games_dropdown.set_sensitive(false);
 
+    // Variant selector: only variants with complete rules are listed.
+    let variant_names: Vec<&str> = crate::domain::variants::PROFILES
+        .iter()
+        .map(|profile| profile.name)
+        .collect();
+    let variant_dropdown = gtk::DropDown::from_strings(&variant_names);
+    variant_dropdown.set_selected(0);
+
     let side = gtk::Box::new(Orientation::Vertical, 6);
     side.set_width_request(220);
     side.append(&file_bar);
@@ -346,6 +356,7 @@ fn build_ui(app: &Application) {
     side.append(&analysis_bar);
     side.append(&analysis_label);
     side.append(&annotation_bar);
+    side.append(&variant_dropdown);
     side.append(&games_dropdown);
     side.append(&nav);
     side.append(&move_scroll);
@@ -399,6 +410,22 @@ fn build_ui(app: &Application) {
     // Shared collection state for multi-game PGN files.
     let collection: Rc<RefCell<Option<crate::application::collection::Collection>>> =
         Rc::new(RefCell::new(None));
+
+    // Selecting a variant starts a fresh game in it.
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        variant_dropdown.connect_selected_notify(move |dropdown| {
+            let index = dropdown.selected() as usize;
+            let Some(profile) = crate::domain::variants::PROFILES.get(index) else {
+                return;
+            };
+            session.borrow_mut().new_variant_game(profile.variant);
+            refresh();
+            status.set_text(&format!("new {} game", profile.name));
+        });
+    }
 
     // Switching games in the dropdown loads that game into the session.
     {
@@ -499,7 +526,9 @@ fn build_ui(app: &Application) {
             let text = square_name(from) + &square_name(index) + suffix;
             let result = {
                 let mut session = session.borrow_mut();
-                if session.inspected_index().is_some() {
+                if session.variant().is_some() {
+                    session.play_variant_move(&text)
+                } else if session.inspected_index().is_some() {
                     session.play_variation_move(&text)
                 } else {
                     session
@@ -891,8 +920,12 @@ pub fn draw_board(
 ) {
     let size = width.min(height) as f64;
     let cell = size / 8.0;
+    // A variant game renders its own board; otherwise the standard position.
+    let squares = match session.variant() {
+        Some(variant) => variant.squares(),
+        None => session.inspected_position().squares(),
+    };
     let position = session.inspected_position();
-    let squares = position.squares();
 
     for rank in 0..8 {
         for file in 0..8 {

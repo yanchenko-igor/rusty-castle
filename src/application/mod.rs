@@ -25,6 +25,8 @@ pub struct Session {
     inspected: Option<usize>,
     variation: Option<Variation>,
     clock: Option<crate::application::clock::Clock>,
+    /// Set when playing a non-standard variant.
+    variant: Option<crate::domain::variants::VariantPositionState>,
 }
 
 impl Session {
@@ -140,6 +142,41 @@ impl Session {
         self.inspected = None;
         self.variation = None;
         self.clock = None;
+        self.variant = None;
+    }
+
+    /// Starts a game in a variant.
+    pub fn new_variant_game(&mut self, variant: shakmaty::variant::Variant) {
+        self.new_game();
+        if variant != shakmaty::variant::Variant::Chess {
+            self.variant = Some(crate::domain::variants::VariantPositionState::start(
+                variant,
+            ));
+        }
+    }
+
+    /// The active variant, when one is being played.
+    pub fn variant(&self) -> Option<&crate::domain::variants::VariantPositionState> {
+        self.variant.as_ref()
+    }
+
+    /// Plays a move in the active variant, including drops.
+    pub fn play_variant_move(&mut self, text: &str) -> Result<(), Error> {
+        let Some(variant) = self.variant.as_ref() else {
+            return Err(Error::InvalidInput("no variant game is active".into()));
+        };
+        let next = variant.play_uci(text)?;
+        self.variant = Some(next);
+        self.inspected = None;
+        Ok(())
+    }
+
+    /// Whether the active game has ended, variant-aware.
+    pub fn is_variant_game_over(&self) -> bool {
+        match &self.variant {
+            Some(variant) => variant.is_game_over(),
+            None => self.is_game_over(),
+        }
     }
 
     /// Restarts the current game from its starting position.

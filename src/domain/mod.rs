@@ -3,6 +3,8 @@
 //! Shakmaty is the ordinary-chess rule authority. Its types stay behind this
 //! boundary so the application and presentation do not depend on its API.
 
+pub mod variants;
+
 use shakmaty::{CastlingMode, Chess, EnPassantMode, FromSetup, Position as _, fen::Fen, san::San};
 
 use crate::Error;
