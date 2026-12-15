@@ -536,12 +536,18 @@ fn build_ui(app: &Application) {
                 return;
             };
 
+            // Each round starts from a different opening, so a deterministic
+            // engine does not replay the same game every time.
+            let game_index = tournament_progress.borrow().completed().len();
+            let opening = crate::application::tournament_runner::opening_for(game_index);
+
             let settings = crate::application::tournament_runner::GameSettings {
                 white: engine.clone(),
                 black: engine,
                 protocol: Protocol::Uci,
                 depth: 4,
                 max_moves: 300,
+                opening,
             };
 
             // Play one game on a worker thread so the window stays responsive.

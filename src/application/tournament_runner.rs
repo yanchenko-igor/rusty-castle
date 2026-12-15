@@ -29,6 +29,11 @@ pub struct GameSettings {
     pub depth: u32,
     /// Safety cap on total moves, so a broken engine cannot loop forever.
     pub max_moves: u32,
+    /// Opening moves applied before engines take over, as UCI text.
+    ///
+    /// Varying the opening is what stops a deterministic engine from
+    /// replaying the same game in every round.
+    pub opening: Vec<String>,
 }
 
 impl Default for GameSettings {
@@ -39,6 +44,176 @@ impl Default for GameSettings {
             protocol: Protocol::Uci,
             depth: 4,
             max_moves: 300,
+            opening: Vec::new(),
+        }
+    }
+}
+
+/// A small set of legal openings, used to vary games between rounds.
+///
+/// A deterministic engine replays the same game from the same start, so each
+/// round begins from a different opening.
+pub const OPENINGS: &[&[&str]] = &[
+    &[],
+    &["e2e4", "e7e5"],
+    &["d2d4", "d7d5"],
+    &["c2c4", "e7e5"],
+    &["g1f3", "d7d5"],
+    &["e2e4", "c7c5"],
+    &["d2d4", "g8f6"],
+    &["e2e4", "e7e6"],
+];
+
+/// The opening for a given game index, cycling through the list.
+pub fn opening_for(index: usize) -> Vec<String> {
+    OPENINGS[index % OPENINGS.len()]
+        .iter()
+        .map(|mv| (*mv).to_owned())
+        .collect()
+}
+
+/// Who plays each side in a tournament game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Player {
+    /// A human plays this side; the game pauses for their move.
+    Human,
+    /// An engine command plays this side.
+    Engine(String),
+}
+
+/// A game where one side may be human.
+///
+/// The runner stops at each human turn and returns control, so the UI can
+/// collect the move and resume.
+pub struct InteractiveGame {
+    settings: GameSettings,
+    white: Option<EngineSession>,
+    black: Option<EngineSession>,
+    position: Position,
+    moves: u32,
+    white_player: Player,
+    black_player: Player,
+}
+
+impl InteractiveGame {
+    /// Starts a game. Engines are launched lazily on their first turn.
+    pub fn new(
+        settings: GameSettings,
+        white_player: Player,
+        black_player: Player,
+    ) -> Result<Self, Error> {
+        let mut position = Position::default();
+        for mv in &settings.opening {
+            position = position.play_uci(mv)?;
+        }
+        Ok(Self {
+            settings,
+            white: None,
+            black: None,
+            position,
+            moves: 0,
+            white_player,
+            black_player,
+        })
+    }
+
+    pub fn position(&self) -> &Position {
+        &self.position
+    }
+
+    /// Whether the side to move is human.
+    pub fn awaiting_human(&self) -> bool {
+        if self.position.is_game_over() {
+            return false;
+        }
+        matches!(self.current_player(), Player::Human)
+    }
+
+    fn current_player(&self) -> &Player {
+        if self.position.white_to_move() {
+            &self.white_player
+        } else {
+            &self.black_player
+        }
+    }
+
+    /// Plays one engine move. Returns `None` when a human must move or the
+    /// game is over.
+    pub fn play_engine_move(&mut self) -> Result<Option<GameResult>, Error> {
+        if self.position.is_game_over() {
+            return Ok(Some(result_from_outcome(
+                self.position.outcome().as_deref(),
+            )));
+        }
+        if self.moves >= self.settings.max_moves {
+            return Ok(Some(GameResult::Draw));
+        }
+        if self.awaiting_human() {
+            return Ok(None);
+        }
+
+        let white_to_move = self.position.white_to_move();
+        let command = match self.current_player() {
+            Player::Engine(command) => command.clone(),
+            Player::Human => return Ok(None),
+        };
+
+        let engine = if white_to_move {
+            if self.white.is_none() {
+                self.white = Some(launch(&command, self.settings.protocol)?);
+            }
+            self.white.as_mut().expect("launched")
+        } else {
+            if self.black.is_none() {
+                self.black = Some(launch(&command, self.settings.protocol)?);
+            }
+            self.black.as_mut().expect("launched")
+        };
+
+        engine.request_move_at_depth(&self.position, self.settings.depth)?;
+        let mv = wait_for_move(engine)?;
+
+        match self.position.play_uci(&mv) {
+            Ok(next) => {
+                self.position = next;
+                self.moves += 1;
+                Ok(None)
+            }
+            Err(_) => Ok(Some(if white_to_move {
+                GameResult::BlackWin
+            } else {
+                GameResult::WhiteWin
+            })),
+        }
+    }
+
+    /// Applies a human move.
+    pub fn play_human_move(&mut self, text: &str) -> Result<(), Error> {
+        if !self.awaiting_human() {
+            return Err(Error::InvalidInput("it is not the human's turn".into()));
+        }
+        self.position = self.position.play_uci(text)?;
+        self.moves += 1;
+        Ok(())
+    }
+
+    /// The result, when the game has ended.
+    pub fn result(&self) -> Option<GameResult> {
+        if self.position.is_game_over() {
+            Some(result_from_outcome(self.position.outcome().as_deref()))
+        } else if self.moves >= self.settings.max_moves {
+            Some(GameResult::Draw)
+        } else {
+            None
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        if let Some(engine) = self.white.take() {
+            let _ = engine.shutdown();
+        }
+        if let Some(engine) = self.black.take() {
+            let _ = engine.shutdown();
         }
     }
 }
@@ -56,6 +231,12 @@ pub fn play_game_with(
 
     let mut position = Position::default();
     let mut moves = 0;
+
+    // Play the configured opening first, so rounds differ.
+    for mv in &settings.opening {
+        position = position.play_uci(mv)?;
+        moves += 1;
+    }
     on_position(&position);
 
     let outcome = loop {
@@ -72,7 +253,7 @@ pub fn play_game_with(
         } else {
             &mut black
         };
-        engine.request_move(&position)?;
+        engine.request_move_at_depth(&position, settings.depth)?;
         let mv = wait_for_move(engine)?;
 
         match position.play_uci(&mv) {

@@ -29,12 +29,17 @@ impl EngineSession {
 
     /// Tells the engine the current position and asks for its move.
     pub fn request_move(&mut self, position: &Position) -> Result<(), Error> {
+        self.request_move_at_depth(position, 4)
+    }
+
+    /// Asks for a move at a specific search depth.
+    pub fn request_move_at_depth(&mut self, position: &Position, depth: u32) -> Result<(), Error> {
         match self.protocol {
             Protocol::Uci => {
                 self.engine.send("ucinewgame")?;
                 self.engine
                     .send(&format!("position fen {}", position.fen()))?;
-                self.engine.send("go depth 4")?;
+                self.engine.send(&format!("go depth {depth}"))?;
             }
             Protocol::Cecp => {
                 self.engine.send("new")?;

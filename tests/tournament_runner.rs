@@ -47,6 +47,7 @@ fn settings(white: &str, black: &str) -> GameSettings {
         protocol: Protocol::Uci,
         depth: 1,
         max_moves: 6,
+        opening: Vec::new(),
     }
 }
 
