@@ -288,13 +288,37 @@ fn build_ui(app: &Application) {
     content.append(&status);
     content.append(&entry);
 
+    let prefs_path = crate::adapters::preferences::default_path();
+    let prefs = crate::adapters::preferences::Preferences::load(&prefs_path).unwrap_or_default();
+    let width = prefs
+        .get("window.width")
+        .and_then(|value| value.parse::<i32>().ok())
+        .unwrap_or(820);
+    let height = prefs
+        .get("window.height")
+        .and_then(|value| value.parse::<i32>().ok())
+        .unwrap_or(680);
+
     let window = ApplicationWindow::builder()
         .application(app)
         .title("rs-board")
-        .default_width(820)
-        .default_height(680)
+        .default_width(width)
+        .default_height(height)
         .child(&content)
         .build();
+
+    // Persist the window size when it closes.
+    {
+        let prefs_path = prefs_path.clone();
+        window.connect_close_request(move |window| {
+            let mut prefs =
+                crate::adapters::preferences::Preferences::load(&prefs_path).unwrap_or_default();
+            prefs.set("window.width", &window.default_width().to_string());
+            prefs.set("window.height", &window.default_height().to_string());
+            let _ = prefs.save(&prefs_path);
+            gtk::glib::Propagation::Proceed
+        });
+    }
 
     // The click handler needs the window for the promotion dialog, so it is
     // wired after the window exists.

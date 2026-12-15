@@ -3,6 +3,7 @@
 pub mod engines;
 pub mod notation;
 pub mod pgn;
+pub mod preferences;
 
 /// Reserved for approved server profiles and transcript parsing.
 pub mod ics {}
