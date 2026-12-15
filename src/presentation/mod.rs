@@ -348,6 +348,22 @@ fn build_ui(app: &Application) {
     let variant_dropdown = gtk::DropDown::from_strings(&variant_names);
     variant_dropdown.set_selected(0);
 
+    // Tournament panel: create a round-robin from comma-separated names.
+    let tournament_bar = gtk::Box::new(Orientation::Horizontal, 4);
+    let tournament_entry = gtk::Entry::builder()
+        .placeholder_text("Players: A, B, C")
+        .hexpand(true)
+        .build();
+    let tournament_button = gtk::Button::with_label("Tournament");
+    tournament_bar.append(&tournament_entry);
+    tournament_bar.append(&tournament_button);
+
+    let tournament_label = gtk::Label::new(Some(""));
+    tournament_label.set_xalign(0.0);
+    tournament_label.set_wrap(true);
+    tournament_label.set_selectable(true);
+    tournament_label.add_css_class("monospace");
+
     let side = gtk::Box::new(Orientation::Vertical, 6);
     side.set_width_request(220);
     side.append(&file_bar);
@@ -358,6 +374,8 @@ fn build_ui(app: &Application) {
     side.append(&annotation_bar);
     side.append(&variant_dropdown);
     side.append(&games_dropdown);
+    side.append(&tournament_bar);
+    side.append(&tournament_label);
     side.append(&nav);
     side.append(&move_scroll);
 
@@ -410,6 +428,45 @@ fn build_ui(app: &Application) {
     // Shared collection state for multi-game PGN files.
     let collection: Rc<RefCell<Option<crate::application::collection::Collection>>> =
         Rc::new(RefCell::new(None));
+
+    // Creating a tournament schedules it and shows the standings table.
+    {
+        let tournament_entry = tournament_entry.clone();
+        let tournament_label = tournament_label.clone();
+        let status = status.clone();
+        tournament_button.connect_clicked(move |_| {
+            let text = tournament_entry.text().to_string();
+            let participants: Vec<String> = text
+                .split(',')
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .collect();
+            let tournament = match crate::application::tournament::Tournament::new(
+                "Tournament",
+                participants,
+                crate::application::tournament::Format::RoundRobin,
+            ) {
+                Ok(tournament) => tournament,
+                Err(error) => {
+                    status.set_text(&format!("{error}"));
+                    return;
+                }
+            };
+            let schedule = tournament.schedule();
+            let mut lines = vec![format!("{} games scheduled", schedule.len())];
+            for pairing in schedule.iter().take(8) {
+                lines.push(format!(
+                    "{}: {} - {}",
+                    pairing.round, pairing.white, pairing.black
+                ));
+            }
+            if schedule.len() > 8 {
+                lines.push(format!("... and {} more", schedule.len() - 8));
+            }
+            tournament_label.set_text(&lines.join("\n"));
+            status.set_text("tournament created");
+        });
+    }
 
     // Selecting a variant starts a fresh game in it.
     {
