@@ -149,13 +149,46 @@ fn build_ui(app: &Application) {
         })
     };
 
+    // Interactive tournament game: set when a human is playing a round.
+    let interactive: Rc<RefCell<Option<crate::application::tournament_runner::InteractiveGame>>> =
+        Rc::new(RefCell::new(None));
+
     {
         let session = session.clone();
         let refresh = refresh.clone();
         let status = status.clone();
         let ask_engine = ask_engine.clone();
+        let interactive = interactive.clone();
         entry.connect_activate(move |entry| {
             let text = entry.text().to_string();
+
+            // A human tournament move goes to the tournament game, not the
+            // session's own game.
+            if interactive.borrow().is_some() {
+                let result = {
+                    let mut game = interactive.borrow_mut();
+                    let game = game.as_mut().expect("checked");
+                    game.play_human_move(&text)
+                };
+                match result {
+                    Ok(()) => {
+                        entry.set_text("");
+                        let position = interactive
+                            .borrow()
+                            .as_ref()
+                            .expect("game")
+                            .position()
+                            .clone();
+                        session.borrow_mut().show_external_position(position);
+                        refresh();
+                        status.set_text("your move played — engine thinking");
+                        play_engine_reply(&interactive, &session, &refresh, &status);
+                    }
+                    Err(error) => status.set_text(&format!("{error}")),
+                }
+                return;
+            }
+
             let result = {
                 let mut session = session.borrow_mut();
                 // While inspecting history, a move starts a variation.
@@ -375,9 +408,12 @@ fn build_ui(app: &Application) {
     let tournament_button = gtk::Button::with_label("Tournament");
     let run_tournament_button = gtk::Button::with_label("Run");
     run_tournament_button.set_sensitive(false);
+    let human_toggle = gtk::ToggleButton::with_label("I play");
+    human_toggle.set_tooltip_text(Some("Play one side yourself instead of engine vs engine"));
     tournament_bar.append(&tournament_entry);
     tournament_bar.append(&tournament_button);
     tournament_bar.append(&run_tournament_button);
+    tournament_bar.append(&human_toggle);
 
     let tournament_label = gtk::Label::new(Some(""));
     tournament_label.set_xalign(0.0);
@@ -510,6 +546,8 @@ fn build_ui(app: &Application) {
         let run_button_for_handler = run_button.clone();
         let session_for_run = session.clone();
         let refresh_for_run = refresh.clone();
+        let interactive = interactive.clone();
+        let human_toggle = human_toggle.clone();
         run_button.connect_clicked(move |_| {
             let run_button = run_button_for_handler.clone();
             let Some(tournament) = active_tournament.borrow().clone() else {
@@ -537,9 +575,50 @@ fn build_ui(app: &Application) {
             };
 
             // Each round starts from a different opening, so a deterministic
-            // engine does not replay the same game every time.
+            // engine does not replay the same game every time. The index mixes
+            // the game number with the pairing, so two tournaments do not
+            // produce identical games in the same order.
             let game_index = tournament_progress.borrow().completed().len();
-            let opening = crate::application::tournament_runner::opening_for(game_index);
+            let pairing_seed = pairing
+                .white
+                .bytes()
+                .chain(pairing.black.bytes())
+                .fold(0usize, |acc, byte| {
+                    acc.wrapping_mul(31).wrapping_add(byte as usize)
+                });
+            let opening =
+                crate::application::tournament_runner::opening_for(game_index + pairing_seed);
+
+            // Human participation: the human takes white, the engine black.
+            if human_toggle.is_active() {
+                let settings = crate::application::tournament_runner::GameSettings {
+                    white: engine.clone(),
+                    black: engine.clone(),
+                    protocol: Protocol::Uci,
+                    depth: 4,
+                    max_moves: 300,
+                    opening,
+                };
+                let game = match crate::application::tournament_runner::InteractiveGame::new(
+                    settings,
+                    crate::application::tournament_runner::Player::Human,
+                    crate::application::tournament_runner::Player::Engine(engine),
+                ) {
+                    Ok(game) => game,
+                    Err(error) => {
+                        status.set_text(&format!("{error}"));
+                        return;
+                    }
+                };
+                let position = game.position().clone();
+                session_for_run
+                    .borrow_mut()
+                    .show_external_position(position);
+                refresh_for_run();
+                *interactive.borrow_mut() = Some(game);
+                status.set_text(&format!("your game vs {} — make your move", pairing.black));
+                return;
+            }
 
             let settings = crate::application::tournament_runner::GameSettings {
                 white: engine.clone(),
@@ -702,6 +781,7 @@ fn build_ui(app: &Application) {
         let window_for_click = window.clone();
         let selected = selected.clone();
         let edit_button = edit_button.clone();
+        let interactive = interactive.clone();
         let click = gtk::GestureClick::new();
         click.connect_pressed(move |_, _, x, y| {
             let width = board_for_click.width() as f64;
@@ -758,6 +838,31 @@ fn build_ui(app: &Application) {
             };
 
             let text = square_name(from) + &square_name(index) + suffix;
+
+            // A human tournament move goes to the tournament game.
+            if interactive.borrow().is_some() {
+                let result = {
+                    let mut game = interactive.borrow_mut();
+                    let game = game.as_mut().expect("checked");
+                    game.play_human_move(&text)
+                };
+                match result {
+                    Ok(()) => {
+                        let position = interactive
+                            .borrow()
+                            .as_ref()
+                            .expect("game")
+                            .position()
+                            .clone();
+                        session.borrow_mut().show_external_position(position);
+                        refresh();
+                        status.set_text("your move played");
+                    }
+                    Err(error) => status.set_text(&format!("{error}")),
+                }
+                return;
+            }
+
             let result = {
                 let mut session = session.borrow_mut();
                 if session.variant().is_some() {
@@ -1065,6 +1170,57 @@ fn describe_result(result: crate::application::tournament::GameResult) -> &'stat
         GameResult::BlackWin => "0-1",
         GameResult::Draw => "1/2-1/2",
     }
+}
+
+/// Asks the engine side of an interactive game for its reply.
+///
+/// Runs on a worker thread so the window stays responsive, then shows the
+/// resulting position.
+fn play_engine_reply(
+    interactive: &Rc<RefCell<Option<crate::application::tournament_runner::InteractiveGame>>>,
+    session: &Shared,
+    refresh: &Rc<impl Fn() + 'static>,
+    status: &gtk::Label,
+) {
+    // The engine call blocks, so move the game into a worker and back.
+    let taken = interactive.borrow_mut().take();
+    let Some(mut game) = taken else {
+        return;
+    };
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = game.play_engine_move();
+        let _ = sender.send((game, result));
+    });
+
+    let interactive = interactive.clone();
+    let session = session.clone();
+    let refresh = refresh.clone();
+    let status = status.clone();
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+        let Ok((game, result)) = receiver.try_recv() else {
+            return gtk::glib::ControlFlow::Continue;
+        };
+        let position = game.position().clone();
+        session.borrow_mut().show_external_position(position);
+        refresh();
+        match result {
+            Ok(Some(outcome)) => {
+                status.set_text(&format!("game over: {outcome:?}"));
+                *interactive.borrow_mut() = None;
+            }
+            Ok(None) => {
+                status.set_text("your move");
+                *interactive.borrow_mut() = Some(game);
+            }
+            Err(error) => {
+                status.set_text(&format!("engine: {error}"));
+                *interactive.borrow_mut() = None;
+            }
+        }
+        gtk::glib::ControlFlow::Break
+    });
 }
 
 /// Points the variant dropdown at the session's actual variant.
