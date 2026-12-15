@@ -2,7 +2,7 @@
 
 ## Standalone package
 
-This directory contains specification documents only. All Markdown navigation stays within this directory; reading and editing the specifications requires no XBoard checkout, source code, build tools, or application assets.
+This directory contains specifications and an initial Rust scaffold. Reading the specifications requires no XBoard checkout, source code, build tools, or application assets.
 
 Historical citations such as `doc/xboard.texi:123-135` and `engine-intf.html:427-499` refer to the original XBoard repository at commit `6c0da5606ea6e49289b03ad51c324f1e9c0f12e5`. They are provenance references, not paths expected to exist in this project. Original manuals and code are intentionally not bundled. The previous `doc/gtk3-port.org` plan is likewise not part of this package or its requirements.
 
@@ -11,6 +11,30 @@ Standalone does not mean implementation-complete: the decisions in [scope.md](sc
 **DRAFT for product approval — unimplemented; no runtime verification.** This package covers the entire application's behavioral surface. Coverage is an inventory for decisions, not approval to ship every feature in release 1.
 
 “Clean room” here means a fresh implementation informed by existing behavior, documentation, and source inspection, without copying implementation code. It does **not** mean formal legal clean-room isolation or establish legal independence. Asset reuse requires a separate decision. No language, toolkit, platform, architecture, or implementation work is approved.
+
+## Development scaffold
+
+The selected direction is Rust with GTK4/gtk-rs. The scaffold is a headless
+library with domain, application, adapter, and presentation boundaries; there
+is no GUI executable or GTK dependency yet. The original draft statements below
+describe the specification package before scaffolding was authorized.
+
+Run `cargo test --offline --no-run` to check compilation and
+`cargo test --offline --test acceptance` to observe the intentionally failing
+acceptance seeds. Run `cargo fmt --check` for formatting.
+
+Tests cover GM-01 local moves, GM-02 history inspection, FN-01 FEN import,
+FN-03 rejection integrity, and EN-01/02 protocol initialization. They are not
+exhaustive conformance coverage. Move/FEN fixtures provisionally use ordinary
+chess with the FEN en-passant target retained after a double pawn move.
+Protocol initialization fixtures are proposed profiles requiring confirmation
+against normative references during Stage 0; they do not establish conformance.
+The opaque FEN-backed position is temporary scaffold storage, not the final
+variant-capable domain model. Feature methods return explicit unimplemented
+errors rather than pretend to succeed. Tests must remain RED for this task.
+
+See [PLAN.md](PLAN.md) for staged delivery. No live engine, network connection,
+file persistence, or UI behavior is implemented by this scaffold.
 
 ## Reading order
 

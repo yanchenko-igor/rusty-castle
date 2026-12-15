@@ -1,0 +1,8 @@
+[package]
+name = "rs-board"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+shakmaty = { version = "0.30.3", features = ["variant"] }
