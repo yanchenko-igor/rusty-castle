@@ -13,11 +13,21 @@ use gtk::{Application, ApplicationWindow, DrawingArea, ListBox, Orientation, Scr
 use crate::adapters::engines::Protocol;
 use crate::application::Session;
 use crate::application::engine_session::EngineSession;
+use crate::domain::Position;
 
 const APP_ID: &str = "local.forgejo.igor.RsBoard";
 
 type Shared = Rc<RefCell<Session>>;
 type EngineSlot = Rc<RefCell<Option<EngineSession>>>;
+
+/// Messages streamed from a tournament game worker.
+enum Streamed {
+    Position(Position),
+    Finished(
+        crate::application::tournament::Pairing,
+        Result<crate::application::tournament::GameResult, crate::Error>,
+    ),
+}
 
 pub fn run() -> gtk::glib::ExitCode {
     // A unique application id lets GTK route a second launch to the running
@@ -498,6 +508,8 @@ fn build_ui(app: &Application) {
         let engine_entry = engine_entry.clone();
         let run_button = run_tournament_button.clone();
         let run_button_for_handler = run_button.clone();
+        let session_for_run = session.clone();
+        let refresh_for_run = refresh.clone();
         run_button.connect_clicked(move |_| {
             let run_button = run_button_for_handler.clone();
             let Some(tournament) = active_tournament.borrow().clone() else {
@@ -533,11 +545,15 @@ fn build_ui(app: &Application) {
             };
 
             // Play one game on a worker thread so the window stays responsive.
+            // Each position is streamed back so the board shows the game live.
             let (sender, receiver) = std::sync::mpsc::channel();
             let pairing_for_worker = pairing.clone();
             std::thread::spawn(move || {
-                let result = crate::application::tournament_runner::play_game(&settings);
-                let _ = sender.send((pairing_for_worker, result));
+                let result =
+                    crate::application::tournament_runner::play_game_with(&settings, |position| {
+                        let _ = sender.send(Streamed::Position(position.clone()));
+                    });
+                let _ = sender.send(Streamed::Finished(pairing_for_worker, result));
             });
 
             let tournament_label = tournament_label.clone();
@@ -545,61 +561,81 @@ fn build_ui(app: &Application) {
             let run_button_for_timer = run_button.clone();
             let tournament_progress = tournament_progress.clone();
             let tournament_for_timer = tournament.clone();
-            gtk::glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
-                let Ok((pairing, result)) = receiver.try_recv() else {
-                    return gtk::glib::ControlFlow::Continue;
-                };
+            let session_for_timer = session_for_run.clone();
+            let refresh_for_timer = refresh_for_run.clone();
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+                // Show every position the game reached.
+                loop {
+                    match receiver.try_recv() {
+                        Ok(Streamed::Position(position)) => {
+                            session_for_timer
+                                .borrow_mut()
+                                .show_external_position(position);
+                            refresh_for_timer();
+                        }
+                        Ok(Streamed::Finished(pairing, result)) => {
+                            let mut progress = tournament_progress.borrow_mut();
+                            let line = match result {
+                                Ok(game_result) => {
+                                    let _ = progress.record(pairing.clone(), game_result);
+                                    format!(
+                                        "{} - {}: {}",
+                                        pairing.white,
+                                        pairing.black,
+                                        describe_result(game_result)
+                                    )
+                                }
+                                Err(error) => format!(
+                                    "{} - {}: failed ({error})",
+                                    pairing.white, pairing.black
+                                ),
+                            };
 
-                let mut progress = tournament_progress.borrow_mut();
-                let line = match result {
-                    Ok(game_result) => {
-                        let _ = progress.record(pairing.clone(), game_result);
-                        format!(
-                            "{} - {}: {}",
-                            pairing.white,
-                            pairing.black,
-                            describe_result(game_result)
-                        )
+                            let schedule = tournament_for_timer.schedule();
+                            let remaining = schedule
+                                .iter()
+                                .filter(|pairing| !progress.is_completed(pairing))
+                                .count();
+                            let standings = progress.standings(&tournament_for_timer.participants);
+
+                            let mut lines = vec![line];
+                            lines.push(String::new());
+                            lines.push("Standings:".to_owned());
+                            for standing in &standings {
+                                lines.push(format!(
+                                    "  {}  {:.1}  ({}+{}={})",
+                                    standing.participant,
+                                    standing.points,
+                                    standing.wins,
+                                    standing.draws,
+                                    standing.losses
+                                ));
+                            }
+                            lines.push(String::new());
+                            if remaining == 0 {
+                                lines.push("Tournament complete.".to_owned());
+                                run_button_for_timer.set_sensitive(false);
+                                status_for_timer.set_text("tournament complete");
+                            } else {
+                                lines.push(format!(
+                                    "{remaining} game(s) remaining. Press Run for the next."
+                                ));
+                                run_button_for_timer.set_sensitive(true);
+                                status_for_timer.set_text("game finished");
+                            }
+                            tournament_label.set_text(&lines.join("\n"));
+                            return gtk::glib::ControlFlow::Break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            return gtk::glib::ControlFlow::Continue;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            run_button_for_timer.set_sensitive(true);
+                            status_for_timer.set_text("game ended unexpectedly");
+                            return gtk::glib::ControlFlow::Break;
+                        }
                     }
-                    Err(error) => {
-                        format!("{} - {}: failed ({error})", pairing.white, pairing.black)
-                    }
-                };
-
-                let schedule = tournament_for_timer.schedule();
-                let remaining = schedule
-                    .iter()
-                    .filter(|pairing| !progress.is_completed(pairing))
-                    .count();
-                let standings = progress.standings(&tournament_for_timer.participants);
-
-                let mut lines = vec![line];
-                lines.push(String::new());
-                lines.push("Standings:".to_owned());
-                for standing in &standings {
-                    lines.push(format!(
-                        "  {}  {:.1}  ({}+{}={})",
-                        standing.participant,
-                        standing.points,
-                        standing.wins,
-                        standing.draws,
-                        standing.losses
-                    ));
                 }
-                lines.push(String::new());
-                if remaining == 0 {
-                    lines.push("Tournament complete.".to_owned());
-                    run_button_for_timer.set_sensitive(false);
-                    status_for_timer.set_text("tournament complete");
-                } else {
-                    lines.push(format!(
-                        "{remaining} game(s) remaining. Press Run for the next."
-                    ));
-                    run_button_for_timer.set_sensitive(true);
-                    status_for_timer.set_text("game finished");
-                }
-                tournament_label.set_text(&lines.join("\n"));
-                gtk::glib::ControlFlow::Break
             });
             run_button.set_sensitive(false);
             status.set_text(&format!("playing {} - {}", pairing.white, pairing.black));

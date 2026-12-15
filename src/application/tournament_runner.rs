@@ -43,16 +43,20 @@ impl Default for GameSettings {
     }
 }
 
-/// Plays one tournament game and returns its result.
+/// Plays one tournament game, reporting each position as it is reached.
 ///
-/// An engine that returns an illegal move loses the game: a tournament must
-/// not abort because one engine misbehaved.
-pub fn play_game(settings: &GameSettings) -> Result<GameResult, Error> {
+/// The callback receives the position after every move, so a UI can show the
+/// game live instead of only its final result.
+pub fn play_game_with(
+    settings: &GameSettings,
+    mut on_position: impl FnMut(&Position),
+) -> Result<GameResult, Error> {
     let mut white = launch(&settings.white, settings.protocol)?;
     let mut black = launch(&settings.black, settings.protocol)?;
 
     let mut position = Position::default();
     let mut moves = 0;
+    on_position(&position);
 
     let outcome = loop {
         if position.is_game_over() {
@@ -72,7 +76,10 @@ pub fn play_game(settings: &GameSettings) -> Result<GameResult, Error> {
         let mv = wait_for_move(engine)?;
 
         match position.play_uci(&mv) {
-            Ok(next) => position = next,
+            Ok(next) => {
+                position = next;
+                on_position(&position);
+            }
             Err(_) => {
                 // The side that produced an illegal move forfeits.
                 break if white_to_move {
@@ -88,6 +95,14 @@ pub fn play_game(settings: &GameSettings) -> Result<GameResult, Error> {
     let _ = white.shutdown();
     let _ = black.shutdown();
     Ok(outcome)
+}
+
+/// Plays one tournament game and returns its result.
+///
+/// An engine that returns an illegal move loses the game: a tournament must
+/// not abort because one engine misbehaved.
+pub fn play_game(settings: &GameSettings) -> Result<GameResult, Error> {
+    play_game_with(settings, |_| {})
 }
 
 /// Plays every remaining game in a tournament, reporting each result.

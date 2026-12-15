@@ -135,6 +135,20 @@ impl Session {
         Ok(())
     }
 
+    /// Displays a position produced outside this session, such as a
+    /// tournament game between engines.
+    ///
+    /// The session's own game is replaced: the board must show what is being
+    /// played, not a stale position from before.
+    pub fn show_external_position(&mut self, position: Position) {
+        self.start = position.clone();
+        self.accepted = position;
+        self.history.clear();
+        self.inspected = None;
+        self.variation = None;
+        self.variant = None;
+    }
+
     /// Starts a fresh game from the standard starting position.
     ///
     /// Clears the move history, any variation, and the clock.
