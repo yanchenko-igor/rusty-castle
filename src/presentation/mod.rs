@@ -1,5 +1,7 @@
 //! GTK4 presentation: widgets project application state and submit intent.
 
+pub mod pieces;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -396,38 +398,19 @@ fn draw_board(cr: &gtk::cairo::Context, width: i32, height: i32, session: &Sessi
         }
     }
 
-    cr.set_font_size(cell * 0.72);
     for (index, piece) in squares.iter().enumerate() {
         let Some((letter, white)) = piece else {
             continue;
         };
         let file = index % 8;
         let rank = index / 8;
-        let glyph = match (letter, white) {
-            ('p', true) => '\u{2659}',
-            ('n', true) => '\u{2658}',
-            ('b', true) => '\u{2657}',
-            ('r', true) => '\u{2656}',
-            ('q', true) => '\u{2655}',
-            ('k', true) => '\u{2654}',
-            ('p', false) => '\u{265F}',
-            ('n', false) => '\u{265E}',
-            ('b', false) => '\u{265D}',
-            ('r', false) => '\u{265C}',
-            ('q', false) => '\u{265B}',
-            ('k', false) => '\u{265A}',
-            _ => continue,
-        };
-        let text = glyph.to_string();
-        let extents = cr.text_extents(&text).expect("text extents");
-        let x = file as f64 * cell + (cell - extents.width()) / 2.0 - extents.x_bearing();
-        let y = rank as f64 * cell + (cell - extents.height()) / 2.0 - extents.y_bearing();
-        if *white {
-            cr.set_source_rgb(1.0, 1.0, 1.0);
-        } else {
-            cr.set_source_rgb(0.08, 0.08, 0.08);
-        }
-        cr.move_to(x, y);
-        let _ = cr.show_text(&text);
+        pieces::draw_piece(
+            cr,
+            *letter,
+            *white,
+            file as f64 * cell,
+            rank as f64 * cell,
+            cell,
+        );
     }
 }

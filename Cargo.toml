@@ -8,3 +8,7 @@ publish = false
 shakmaty = { version = "0.30.3", features = ["variant"] }
 pgn-reader = "0.29.2"
 gtk4 = { version = "0.11.5", features = ["v4_24"] }
+svgtypes = "0.16.2"
+
+[dev-dependencies]
+cairo-rs = { version = "0.22.11", features = ["png"] }
