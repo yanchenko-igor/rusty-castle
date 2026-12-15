@@ -48,14 +48,18 @@ fn build_ui(app: &Application) {
 
     let engine_slot: EngineSlot = Rc::new(RefCell::new(None));
 
+    // Guards against re-entrancy: rebuilding the move list selects a row,
+    // which emits `row-selected`, which would refresh and rebuild again.
+    let updating = Rc::new(std::cell::Cell::new(false));
+
     let refresh = {
         let session = session.clone();
         let board = board.clone();
         let status = status.clone();
         let moves = moves.clone();
+        let updating = updating.clone();
         Rc::new(move || {
-            // Snapshot state, then release the borrow before touching widgets:
-            // selecting a row re-enters the row-selected handler.
+            // Snapshot state, then release the borrow before touching widgets.
             let (status_text, history, inspected) = {
                 let session = session.borrow();
                 (
@@ -69,7 +73,9 @@ fn build_ui(app: &Application) {
                 )
             };
             status.set_text(&status_text);
+            updating.set(true);
             rebuild_move_list(&moves, &history, inspected);
+            updating.set(false);
             board.queue_draw();
         })
     };
@@ -145,7 +151,12 @@ fn build_ui(app: &Application) {
     {
         let session = session.clone();
         let refresh = refresh.clone();
+        let updating = updating.clone();
         moves.connect_row_selected(move |_, row| {
+            // Ignore selections made by our own list rebuild.
+            if updating.get() {
+                return;
+            }
             let Some(row) = row else { return };
             let ply = row.index() as usize;
             // Release the borrow before refreshing: refresh rebuilds the list
@@ -391,7 +402,12 @@ fn rebuild_move_list(moves: &ListBox, history: &[String], inspected: Option<usiz
     }
     let selected = inspected.unwrap_or(history.len());
     if let Some(row) = moves.row_at_index(selected as i32) {
-        moves.select_row(Some(&row));
+        // Selecting a row emits `row-selected`, which refreshes the view and
+        // rebuilds this list. Guard against that re-entry so the selection
+        // update cannot recurse.
+        if moves.selected_row().as_ref() != Some(&row) {
+            moves.select_row(Some(&row));
+        }
     }
 }
 
