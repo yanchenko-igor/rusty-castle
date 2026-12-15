@@ -207,6 +207,12 @@ impl Session {
         self.inspected = None;
         self.variation = None;
         self.clock = None;
+        // A variant game restarts in its own variant, not the standard start.
+        if let Some(variant) = &self.variant {
+            self.variant = Some(crate::domain::variants::VariantPositionState::start(
+                variant.variant,
+            ));
+        }
     }
 
     pub fn import_fen(&mut self, text: &str) -> Result<(), Error> {

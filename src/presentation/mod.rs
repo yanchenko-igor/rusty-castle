@@ -202,6 +202,14 @@ fn build_ui(app: &Application) {
         });
     }
 
+    // Variant selector: only variants with complete rules are listed.
+    let variant_names: Vec<&str> = crate::domain::variants::PROFILES
+        .iter()
+        .map(|profile| profile.name)
+        .collect();
+    let variant_dropdown = gtk::DropDown::from_strings(&variant_names);
+    variant_dropdown.set_selected(0);
+
     let nav = gtk::Box::new(Orientation::Horizontal, 4);
     for (label, action) in [("|<", 0u8), ("<", 1), (">", 2), (">|", 3)] {
         let button = gtk::Button::with_label(label);
@@ -244,8 +252,10 @@ fn build_ui(app: &Application) {
         let session = session.clone();
         let refresh = refresh.clone();
         let status = status.clone();
+        let variant_dropdown = variant_dropdown.clone();
         restart_button.connect_clicked(move |_| {
             session.borrow_mut().restart();
+            sync_variant_dropdown(&variant_dropdown, &session.borrow());
             refresh();
             status.set_text("game restarted");
         });
@@ -257,8 +267,10 @@ fn build_ui(app: &Application) {
         let session = session.clone();
         let refresh = refresh.clone();
         let status = status.clone();
+        let variant_dropdown = variant_dropdown.clone();
         new_button.connect_clicked(move |_| {
             session.borrow_mut().new_game();
+            sync_variant_dropdown(&variant_dropdown, &session.borrow());
             refresh();
             status.set_text("new game");
         });
@@ -339,14 +351,6 @@ fn build_ui(app: &Application) {
     // Game selector for multi-game collections.
     let games_dropdown = gtk::DropDown::from_strings(&["(no collection)"]);
     games_dropdown.set_sensitive(false);
-
-    // Variant selector: only variants with complete rules are listed.
-    let variant_names: Vec<&str> = crate::domain::variants::PROFILES
-        .iter()
-        .map(|profile| profile.name)
-        .collect();
-    let variant_dropdown = gtk::DropDown::from_strings(&variant_names);
-    variant_dropdown.set_selected(0);
 
     // Tournament panel: create a round-robin from comma-separated names.
     let tournament_bar = gtk::Box::new(Orientation::Horizontal, 4);
@@ -875,6 +879,23 @@ fn square_name(index: usize) -> String {
     let file = (b'a' + (index % 8) as u8) as char;
     let rank = (b'8' - (index / 8) as u8) as char;
     format!("{file}{rank}")
+}
+
+/// Points the variant dropdown at the session's actual variant.
+///
+/// The dropdown is a view of session state; it must never disagree with the
+/// board after Restart, New, or loading a game.
+fn sync_variant_dropdown(dropdown: &gtk::DropDown, session: &Session) {
+    let index = match session.variant() {
+        Some(variant) => crate::domain::variants::PROFILES
+            .iter()
+            .position(|profile| profile.variant == variant.variant)
+            .unwrap_or(0),
+        None => 0,
+    };
+    if dropdown.selected() != index as u32 {
+        dropdown.set_selected(index as u32);
+    }
 }
 
 fn format_duration(duration: std::time::Duration) -> String {
