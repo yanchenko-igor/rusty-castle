@@ -62,6 +62,10 @@ impl Session {
         self.inspected = None;
         if let Some(clock) = self.clock.as_mut() {
             clock.complete_move();
+            // A finished game stops the clock: no side is on the move.
+            if self.accepted.is_game_over() {
+                clock.pause();
+            }
         }
     }
 
@@ -161,6 +165,16 @@ impl Session {
     /// Whether it is white's turn in the live position.
     pub fn white_to_move(&self) -> bool {
         self.accepted.white_to_move()
+    }
+
+    /// Whether the live game has ended (checkmate, stalemate, or draw).
+    pub fn is_game_over(&self) -> bool {
+        self.accepted.is_game_over()
+    }
+
+    /// The game result, when the live position is terminal.
+    pub fn outcome(&self) -> Option<String> {
+        self.accepted.outcome()
     }
 
     /// Starts a clock for the current game.

@@ -110,6 +110,25 @@ impl Position {
         }
     }
 
+    /// Whether the position is terminal: checkmate, stalemate, or a draw.
+    pub fn is_game_over(&self) -> bool {
+        match self.playable() {
+            Ok(chess) => chess.is_game_over(),
+            Err(_) => false,
+        }
+    }
+
+    /// The game result as PGN text (`1-0`, `0-1`, `1/2-1/2`), when terminal.
+    pub fn outcome(&self) -> Option<String> {
+        let chess = self.playable().ok()?;
+        let outcome = chess.outcome();
+        if outcome.is_unknown() {
+            None
+        } else {
+            Some(outcome.to_string())
+        }
+    }
+
     /// The playable position, validating any pending edits.
     fn playable(&self) -> Result<Chess, Error> {
         match &self.setup {

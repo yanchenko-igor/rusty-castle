@@ -20,7 +20,12 @@ type Shared = Rc<RefCell<Session>>;
 type EngineSlot = Rc<RefCell<Option<EngineSession>>>;
 
 pub fn run() -> gtk::glib::ExitCode {
-    let app = Application::builder().application_id(APP_ID).build();
+    // A unique application id lets GTK route a second launch to the running
+    // instance instead of starting another process.
+    let app = Application::builder()
+        .application_id(APP_ID)
+        .flags(gtk::gio::ApplicationFlags::empty())
+        .build();
     app.connect_activate(build_ui);
     app.run()
 }
@@ -473,13 +478,27 @@ fn build_ui(app: &Application) {
         let status = status.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
             let mut session = session.borrow_mut();
-            let Some(clock) = session.clock_mut() else {
-                return gtk::glib::ControlFlow::Continue;
-            };
-            if !clock.is_running() {
+            if session.clock().is_none() {
                 return gtk::glib::ControlFlow::Continue;
             }
-            let result = clock.tick(std::time::Duration::from_secs(1));
+            if !session.clock().is_some_and(|clock| clock.is_running()) {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            // A finished game has no side on the move; stop ticking.
+            if session.is_game_over() {
+                if let Some(clock) = session.clock_mut() {
+                    clock.pause();
+                }
+                let outcome = session.outcome().unwrap_or_else(|| "*".to_owned());
+                drop(session);
+                status.set_text(&format!("game over: {outcome}"));
+                return gtk::glib::ControlFlow::Continue;
+            }
+            let result = session
+                .clock_mut()
+                .expect("clock present")
+                .tick(std::time::Duration::from_secs(1));
+            let clock = session.clock().expect("clock present");
             let white = format_duration(clock.remaining(crate::application::clock::Side::White));
             let black = format_duration(clock.remaining(crate::application::clock::Side::Black));
             let turn = clock.turn();
