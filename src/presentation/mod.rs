@@ -308,6 +308,10 @@ fn build_ui(app: &Application) {
     annotation_bar.append(&comment_entry);
     annotation_bar.append(&comment_button);
 
+    // Game selector for multi-game collections.
+    let games_dropdown = gtk::DropDown::from_strings(&["(no collection)"]);
+    games_dropdown.set_sensitive(false);
+
     let side = gtk::Box::new(Orientation::Vertical, 6);
     side.set_width_request(220);
     side.append(&file_bar);
@@ -316,6 +320,7 @@ fn build_ui(app: &Application) {
     side.append(&analysis_bar);
     side.append(&analysis_label);
     side.append(&annotation_bar);
+    side.append(&games_dropdown);
     side.append(&nav);
     side.append(&move_scroll);
 
@@ -362,6 +367,37 @@ fn build_ui(app: &Application) {
             prefs.set("window.height", &window.default_height().to_string());
             let _ = prefs.save(&prefs_path);
             gtk::glib::Propagation::Proceed
+        });
+    }
+
+    // Shared collection state for multi-game PGN files.
+    let collection: Rc<RefCell<Option<crate::application::collection::Collection>>> =
+        Rc::new(RefCell::new(None));
+
+    // Switching games in the dropdown loads that game into the session.
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        let collection = collection.clone();
+        games_dropdown.connect_selected_notify(move |dropdown| {
+            let index = dropdown.selected() as usize;
+            let games = collection.borrow();
+            let Some(collection) = games.as_ref() else {
+                return;
+            };
+            let Some(game) = collection.get(index) else {
+                return;
+            };
+            let mut session = session.borrow_mut();
+            match session.load_game(game) {
+                Ok(()) => {
+                    drop(session);
+                    refresh();
+                    status.set_text(&format!("game {} of {}", index + 1, collection.len()));
+                }
+                Err(error) => status.set_text(&format!("{error}")),
+            }
         });
     }
 
@@ -617,23 +653,50 @@ fn build_ui(app: &Application) {
         let refresh = refresh.clone();
         let status = status.clone();
         let window = window.clone();
+        let games_dropdown = games_dropdown.clone();
+        let collection = collection.clone();
         open_button.connect_clicked(move |_| {
             let dialog = gtk::FileDialog::builder().title("Open PGN").build();
             let session = session.clone();
             let refresh = refresh.clone();
             let status = status.clone();
+            let games_dropdown = games_dropdown.clone();
+            let collection = collection.clone();
             dialog.open(Some(&window), gtk::gio::Cancellable::NONE, move |result| {
                 let Ok(file) = result else { return };
                 let Some(path) = file.path() else { return };
                 match std::fs::read_to_string(&path) {
                     Ok(text) => match crate::adapters::pgn::parse_pgn(&text) {
                         Ok(games) => {
+                            let count = games.len();
+                            let labels: Vec<String> = games
+                                .iter()
+                                .enumerate()
+                                .map(|(index, game)| {
+                                    let white = game.tag("White").unwrap_or("?");
+                                    let black = game.tag("Black").unwrap_or("?");
+                                    format!("{}. {white} - {black}", index + 1)
+                                })
+                                .collect();
+                            let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                            games_dropdown.set_model(Some(&gtk::StringList::new(&label_refs)));
+                            games_dropdown.set_sensitive(count > 1);
+                            games_dropdown.set_selected(0);
+                            *collection.borrow_mut() = Some(
+                                crate::application::collection::Collection::new(games.clone()),
+                            );
+
                             let mut session = session.borrow_mut();
                             if let Err(error) = session.load_game(&games[0]) {
                                 status.set_text(&format!("{error}"));
                             } else {
                                 drop(session);
                                 refresh();
+                                if count > 1 {
+                                    status.set_text(&format!(
+                                        "loaded {count} games; showing the first"
+                                    ));
+                                }
                             }
                         }
                         Err(error) => status.set_text(&format!("{error}")),
