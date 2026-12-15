@@ -1,5 +1,6 @@
 //! Commands own accepted state; widgets will submit intent.
 
+pub mod clock;
 pub mod engine_session;
 
 use crate::{Error, adapters::notation, domain::Position};
@@ -19,6 +20,7 @@ pub struct Session {
     history: Vec<MoveRecord>,
     inspected: Option<usize>,
     variation: Option<Variation>,
+    clock: Option<crate::application::clock::Clock>,
 }
 
 impl Session {
@@ -58,6 +60,9 @@ impl Session {
         });
         self.accepted = next;
         self.inspected = None;
+        if let Some(clock) = self.clock.as_mut() {
+            clock.complete_move();
+        }
     }
 
     /// Position currently shown: the inspected ply, or the live game.
@@ -156,6 +161,29 @@ impl Session {
     /// Whether it is white's turn in the live position.
     pub fn white_to_move(&self) -> bool {
         self.accepted.white_to_move()
+    }
+
+    /// Starts a clock for the current game.
+    pub fn start_clock(&mut self, control: crate::application::clock::TimeControl) {
+        self.clock = Some(crate::application::clock::Clock::new(
+            control,
+            self.accepted.white_to_move(),
+        ));
+    }
+
+    pub fn clock(&self) -> Option<&crate::application::clock::Clock> {
+        self.clock.as_ref()
+    }
+
+    pub fn clock_mut(&mut self) -> Option<&mut crate::application::clock::Clock> {
+        self.clock.as_mut()
+    }
+
+    /// Stops the clock, e.g. when the game ends.
+    pub fn stop_clock(&mut self) {
+        if let Some(clock) = self.clock.as_mut() {
+            clock.pause();
+        }
     }
 
     pub fn status_text(&self) -> String {

@@ -39,6 +39,10 @@ fn build_ui(app: &Application) {
     status.set_xalign(0.0);
     status.set_selectable(true);
 
+    let clock_label = gtk::Label::new(Some(""));
+    clock_label.set_xalign(0.0);
+    clock_label.add_css_class("monospace");
+
     let moves = ListBox::new();
     moves.set_selection_mode(gtk::SelectionMode::Single);
 
@@ -268,10 +272,15 @@ fn build_ui(app: &Application) {
         });
     }
 
+    let clock_bar = gtk::Box::new(Orientation::Horizontal, 4);
+    let clock_button = gtk::Button::with_label("Start 5+0");
+    clock_bar.append(&clock_button);
+
     let side = gtk::Box::new(Orientation::Vertical, 6);
     side.set_width_request(220);
     side.append(&file_bar);
     side.append(&engine_bar);
+    side.append(&clock_bar);
     side.append(&nav);
     side.append(&move_scroll);
 
@@ -286,6 +295,7 @@ fn build_ui(app: &Application) {
     content.set_margin_end(12);
     content.append(&main_row);
     content.append(&status);
+    content.append(&clock_label);
     content.append(&entry);
 
     let prefs_path = crate::adapters::preferences::default_path();
@@ -435,6 +445,47 @@ fn build_ui(app: &Application) {
         window.add_controller(keys);
     }
 
+    // Clock: start a 5+0 game and tick it once per second.
+    {
+        let session_for_button = session.clone();
+        let status_for_button = status.clone();
+        clock_button.connect_clicked(move |_| {
+            session_for_button.borrow_mut().start_clock(
+                crate::application::clock::TimeControl::Incremental {
+                    base: std::time::Duration::from_secs(300),
+                    increment: std::time::Duration::ZERO,
+                },
+            );
+            if let Some(clock) = session_for_button.borrow_mut().clock_mut() {
+                clock.start();
+            }
+            status_for_button.set_text("clock started");
+        });
+
+        let session = session.clone();
+        let clock_label = clock_label.clone();
+        let status = status.clone();
+        gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            let mut session = session.borrow_mut();
+            let Some(clock) = session.clock_mut() else {
+                return gtk::glib::ControlFlow::Continue;
+            };
+            if !clock.is_running() {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            let result = clock.tick(std::time::Duration::from_secs(1));
+            let white = format_duration(clock.remaining(crate::application::clock::Side::White));
+            let black = format_duration(clock.remaining(crate::application::clock::Side::Black));
+            let turn = clock.turn();
+            drop(session);
+            clock_label.set_text(&format!("White {white}   Black {black}   ({turn:?})"));
+            if let Err(error) = result {
+                status.set_text(&format!("{error}"));
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+
     {
         let session = session.clone();
         let refresh = refresh.clone();
@@ -526,6 +577,11 @@ fn square_name(index: usize) -> String {
     let file = (b'a' + (index % 8) as u8) as char;
     let rank = (b'8' - (index / 8) as u8) as char;
     format!("{file}{rank}")
+}
+
+fn format_duration(duration: std::time::Duration) -> String {
+    let total = duration.as_secs();
+    format!("{:02}:{:02}", total / 60, total % 60)
 }
 
 /// Cycles a square through empty, white pieces, then black pieces.
