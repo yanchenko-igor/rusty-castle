@@ -123,7 +123,39 @@ impl Session {
         self.accepted = position;
         self.history.clear();
         self.inspected = None;
+        self.variation = None;
         Ok(())
+    }
+
+    /// Sets or clears a piece on the live position, starting a fresh game.
+    ///
+    /// Editing discards the move history: the edited position becomes the new
+    /// start. This matches the authoring contract — local edits never emit
+    /// server commands.
+    pub fn edit_square(&mut self, index: usize, piece: Option<(char, bool)>) -> Result<(), Error> {
+        let edited = self.accepted.with_piece(index, piece)?;
+        self.start = edited.clone();
+        self.accepted = edited;
+        self.history.clear();
+        self.inspected = None;
+        self.variation = None;
+        Ok(())
+    }
+
+    /// Flips the side to move on the live position.
+    pub fn set_turn(&mut self, white: bool) -> Result<(), Error> {
+        let edited = self.accepted.with_turn(white)?;
+        self.start = edited.clone();
+        self.accepted = edited;
+        self.history.clear();
+        self.inspected = None;
+        self.variation = None;
+        Ok(())
+    }
+
+    /// Whether it is white's turn in the live position.
+    pub fn white_to_move(&self) -> bool {
+        self.accepted.white_to_move()
     }
 
     pub fn status_text(&self) -> String {

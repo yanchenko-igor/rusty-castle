@@ -231,8 +231,10 @@ fn build_ui(app: &Application) {
     let file_bar = gtk::Box::new(Orientation::Horizontal, 4);
     let open_button = gtk::Button::with_label("Open PGN");
     let save_button = gtk::Button::with_label("Save PGN");
+    let edit_button = gtk::ToggleButton::with_label("Edit");
     file_bar.append(&open_button);
     file_bar.append(&save_button);
+    file_bar.append(&edit_button);
 
     let engine_bar = gtk::Box::new(Orientation::Horizontal, 4);
     let engine_entry = gtk::Entry::builder()
@@ -304,6 +306,7 @@ fn build_ui(app: &Application) {
         let ask_engine = ask_engine.clone();
         let window_for_click = window.clone();
         let selected = selected.clone();
+        let edit_button = edit_button.clone();
         let click = gtk::GestureClick::new();
         click.connect_pressed(move |_, _, x, y| {
             let width = board_for_click.width() as f64;
@@ -319,6 +322,19 @@ fn build_ui(app: &Application) {
                 return;
             }
             let index = (rank * 8 + file) as usize;
+
+            // In edit mode, clicking cycles the square through pieces.
+            if edit_button.is_active() {
+                let current = session.borrow().accepted_position().squares()[index];
+                let next = cycle_piece(current);
+                let result = session.borrow_mut().edit_square(index, next);
+                match result {
+                    Ok(()) => refresh(),
+                    Err(error) => status.set_text(&format!("{error}")),
+                }
+                return;
+            }
+
             let from = {
                 let mut selected = selected.borrow_mut();
                 match *selected {
@@ -369,6 +385,30 @@ fn build_ui(app: &Application) {
             }
         });
         board.add_controller(click);
+    }
+
+    // Keyboard navigation: arrows step through the game, Home/End jump.
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let result = {
+                let mut session = session.borrow_mut();
+                match key {
+                    gtk::gdk::Key::Left => session.step_back(),
+                    gtk::gdk::Key::Right => session.step_forward(),
+                    gtk::gdk::Key::Home => session.to_start(),
+                    gtk::gdk::Key::End => session.to_end(),
+                    _ => return gtk::glib::Propagation::Proceed,
+                }
+            };
+            if result.is_ok() {
+                refresh();
+            }
+            gtk::glib::Propagation::Stop
+        });
+        window.add_controller(keys);
     }
 
     {
@@ -462,6 +502,34 @@ fn square_name(index: usize) -> String {
     let file = (b'a' + (index % 8) as u8) as char;
     let rank = (b'8' - (index / 8) as u8) as char;
     format!("{file}{rank}")
+}
+
+/// Cycles a square through empty, white pieces, then black pieces.
+fn cycle_piece(current: Option<(char, bool)>) -> Option<(char, bool)> {
+    const ORDER: [(char, bool); 12] = [
+        ('p', true),
+        ('n', true),
+        ('b', true),
+        ('r', true),
+        ('q', true),
+        ('k', true),
+        ('p', false),
+        ('n', false),
+        ('b', false),
+        ('r', false),
+        ('q', false),
+        ('k', false),
+    ];
+    match current {
+        None => Some(ORDER[0]),
+        Some(piece) => {
+            let position = ORDER.iter().position(|candidate| *candidate == piece);
+            match position {
+                Some(index) if index + 1 < ORDER.len() => Some(ORDER[index + 1]),
+                _ => None,
+            }
+        }
+    }
 }
 
 /// Asks which piece a pawn promotes to. Returns the UCI suffix, or `None`

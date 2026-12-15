@@ -3,18 +3,26 @@
 //! Shakmaty is the ordinary-chess rule authority. Its types stay behind this
 //! boundary so the application and presentation do not depend on its API.
 
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Fen, san::San};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, FromSetup, Position as _, fen::Fen, san::San};
 
 use crate::Error;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Position {
     pub(crate) chess: Chess,
+    /// Pending authoring edits that may not yet be a playable position.
+    pub(crate) setup: Option<shakmaty::Setup>,
 }
 
 impl Position {
     pub fn fen(&self) -> String {
-        Fen::from_position(&self.chess, EnPassantMode::Always).to_string()
+        match &self.setup {
+            Some(setup) => match Fen::try_from_setup(setup.clone()) {
+                Ok(fen) => fen.to_string(),
+                Err(error) => error.ignore().to_string(),
+            },
+            None => Fen::from_position(&self.chess, EnPassantMode::Always).to_string(),
+        }
     }
 
     pub fn from_fen(text: &str) -> Result<Self, Error> {
@@ -22,55 +30,149 @@ impl Position {
             .parse()
             .map_err(|_| Error::InvalidInput("malformed FEN".into()))?;
         let mode = CastlingMode::detect(fen.as_setup());
-        let chess = fen
-            .into_position(mode)
-            .map_err(|_| Error::InvalidInput("illegal FEN position".into()))?;
-        Ok(Self { chess })
+        match fen.clone().into_position(mode) {
+            Ok(chess) => Ok(Self { chess, setup: None }),
+            // Authoring positions may be incomplete (no kings yet). Keep the
+            // raw setup; playability is checked when a move is attempted.
+            Err(_) => Ok(Self {
+                chess: Chess::default(),
+                setup: Some(fen.into_setup()),
+            }),
+        }
+    }
+
+    /// Sets or clears the piece on a board index (0 = a8, 63 = h1).
+    ///
+    /// Editing is permissive: it does not require the result to be a legal
+    /// game position, matching the authoring contract. The edited position is
+    /// re-validated when it is used to play moves.
+    pub fn with_piece(&self, index: usize, piece: Option<(char, bool)>) -> Result<Self, Error> {
+        let square = square(index).ok_or_else(|| Error::InvalidInput("bad square".into()))?;
+        // Start from any pending edits, not the last playable position.
+        let mut setup = self
+            .setup
+            .clone()
+            .unwrap_or_else(|| self.chess.to_setup(EnPassantMode::Always));
+        match piece {
+            Some((letter, white)) => {
+                let role = match letter.to_ascii_lowercase() {
+                    'p' => shakmaty::Role::Pawn,
+                    'n' => shakmaty::Role::Knight,
+                    'b' => shakmaty::Role::Bishop,
+                    'r' => shakmaty::Role::Rook,
+                    'q' => shakmaty::Role::Queen,
+                    'k' => shakmaty::Role::King,
+                    _ => return Err(Error::InvalidInput(format!("unknown piece {letter}"))),
+                };
+                let color = if white {
+                    shakmaty::Color::White
+                } else {
+                    shakmaty::Color::Black
+                };
+                setup
+                    .board
+                    .set_piece_at(square, shakmaty::Piece { color, role });
+            }
+            None => {
+                setup.board.discard_piece_at(square);
+            }
+        }
+        // Authoring positions may be incomplete (no kings yet). Keep the raw
+        // setup and only require playability when a move is attempted.
+        Ok(Self {
+            chess: self.chess.clone(),
+            setup: Some(setup),
+        })
+    }
+
+    /// Flips the side to move.
+    pub fn with_turn(&self, white: bool) -> Result<Self, Error> {
+        let mut setup = self
+            .setup
+            .clone()
+            .unwrap_or_else(|| self.chess.to_setup(EnPassantMode::Always));
+        setup.turn = if white {
+            shakmaty::Color::White
+        } else {
+            shakmaty::Color::Black
+        };
+        Ok(Self {
+            chess: self.chess.clone(),
+            setup: Some(setup),
+        })
+    }
+
+    /// Whether it is white's turn.
+    pub fn white_to_move(&self) -> bool {
+        match &self.setup {
+            Some(setup) => setup.turn == shakmaty::Color::White,
+            None => self.chess.turn() == shakmaty::Color::White,
+        }
+    }
+
+    /// The playable position, validating any pending edits.
+    fn playable(&self) -> Result<Chess, Error> {
+        match &self.setup {
+            Some(setup) => Chess::from_setup(setup.clone(), CastlingMode::Standard)
+                .map_err(|_| Error::InvalidInput("position is not playable".into())),
+            None => Ok(self.chess.clone()),
+        }
     }
 
     pub fn play_uci(&self, text: &str) -> Result<Self, Error> {
+        let chess = self.playable()?;
         let uci: shakmaty::uci::UciMove = text
             .parse()
             .map_err(|_| Error::IllegalMove(text.to_owned()))?;
-        let chess = self
-            .chess
+        let next = chess
             .clone()
             .play(
-                uci.to_move(&self.chess)
+                uci.to_move(&chess)
                     .map_err(|_| Error::IllegalMove(text.to_owned()))?,
             )
             .map_err(|_| Error::IllegalMove(text.to_owned()))?;
-        Ok(Self { chess })
+        Ok(Self {
+            chess: next,
+            setup: None,
+        })
     }
 
     pub fn play_san(&self, text: &str) -> Result<Self, Error> {
+        let chess = self.playable()?;
         let san: San = text
             .parse()
             .map_err(|_| Error::IllegalMove(text.to_owned()))?;
-        let chess = self
-            .chess
+        let next = chess
             .clone()
             .play(
-                san.to_move(&self.chess)
+                san.to_move(&chess)
                     .map_err(|_| Error::IllegalMove(text.to_owned()))?,
             )
             .map_err(|_| Error::IllegalMove(text.to_owned()))?;
-        Ok(Self { chess })
+        Ok(Self {
+            chess: next,
+            setup: None,
+        })
     }
 
     /// SAN for a move entered as UCI, when it is legal.
     pub fn san_for(&self, text: &str) -> Option<String> {
+        let chess = self.playable().ok()?;
         let uci: shakmaty::uci::UciMove = text.parse().ok()?;
-        let mv = uci.to_move(&self.chess).ok()?;
-        Some(shakmaty::san::SanPlus::from_move(self.chess.clone(), mv).to_string())
+        let mv = uci.to_move(&chess).ok()?;
+        Some(shakmaty::san::SanPlus::from_move(chess, mv).to_string())
     }
 
     /// Piece placement as 64 entries, rank 8 first, file a first.
     ///
     /// Index 0 is a8, index 63 is h1 — the order the board is drawn in.
     pub fn squares(&self) -> Vec<Option<(char, bool)>> {
-        let board = self.chess.board();
         let mut out = Vec::with_capacity(64);
+        let board = self
+            .setup
+            .as_ref()
+            .map(|setup| setup.board.clone())
+            .unwrap_or_else(|| self.chess.board().clone());
         for rank in (0..8).rev() {
             for file in 0..8 {
                 let square = shakmaty::Square::new(rank * 8 + file);
@@ -95,7 +197,10 @@ impl Position {
         let (Some(from), Some(to)) = (square(from), square(to)) else {
             return false;
         };
-        self.chess
+        let Ok(chess) = self.playable() else {
+            return false;
+        };
+        chess
             .legal_moves()
             .iter()
             .any(|mv| mv.from() == Some(from) && mv.to() == to)
@@ -106,7 +211,10 @@ impl Position {
         let (Some(from), Some(to)) = (square(from), square(to)) else {
             return false;
         };
-        self.chess.legal_moves().iter().any(|mv| {
+        let Ok(chess) = self.playable() else {
+            return false;
+        };
+        chess.legal_moves().iter().any(|mv| {
             mv.from() == Some(from)
                 && mv.to() == to
                 && matches!(
@@ -124,7 +232,10 @@ impl Position {
         let Some(from) = square(from) else {
             return Vec::new();
         };
-        self.chess
+        let Ok(chess) = self.playable() else {
+            return Vec::new();
+        };
+        chess
             .legal_moves()
             .iter()
             .filter(|mv| mv.from() == Some(from))
