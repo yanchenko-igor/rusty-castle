@@ -673,7 +673,7 @@ fn ask_promotion(parent: &ApplicationWindow) -> Option<&'static str> {
     *chosen.borrow()
 }
 
-fn draw_board(
+pub fn draw_board(
     cr: &gtk::cairo::Context,
     width: i32,
     height: i32,
@@ -736,5 +736,51 @@ fn draw_board(
             rank as f64 * cell,
             cell,
         );
+    }
+
+    draw_coordinates(cr, cell);
+}
+
+/// Draws file letters along the bottom and rank numbers along the left edge.
+fn draw_coordinates(cr: &gtk::cairo::Context, cell: f64) {
+    cr.set_font_size(cell * 0.20);
+    cr.select_font_face(
+        "Sans",
+        gtk::cairo::FontSlant::Normal,
+        gtk::cairo::FontWeight::Bold,
+    );
+
+    // File letters sit in the top-right corner of each top-rank square, where
+    // no piece glyph reaches.
+    for file in 0..8 {
+        let letter = (b'a' + file as u8) as char;
+        let text = letter.to_string();
+        let extents = cr.text_extents(&text).expect("text extents");
+        let x = file as f64 * cell + cell - extents.width() - cell * 0.06;
+        let y = cell * 0.22;
+        // Top rank is rank 8; a8 is light.
+        if file % 2 == 0 {
+            cr.set_source_rgb(0.46, 0.59, 0.34);
+        } else {
+            cr.set_source_rgb(0.94, 0.85, 0.71);
+        }
+        cr.move_to(x, y);
+        let _ = cr.show_text(&text);
+    }
+
+    // Rank numbers sit in the top-left corner of each left-file square.
+    for rank in 0..8 {
+        let number = (8 - rank) as u8;
+        let text = number.to_string();
+        let x = cell * 0.06;
+        let y = rank as f64 * cell + cell * 0.22;
+        // Left file is the a-file; a8 is light, so even ranks are light.
+        if rank % 2 == 0 {
+            cr.set_source_rgb(0.46, 0.59, 0.34);
+        } else {
+            cr.set_source_rgb(0.94, 0.85, 0.71);
+        }
+        cr.move_to(x, y);
+        let _ = cr.show_text(&text);
     }
 }
