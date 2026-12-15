@@ -93,6 +93,8 @@ pub struct InteractiveGame {
     moves: u32,
     white_player: Player,
     black_player: Player,
+    /// Every move played, as SAN, in order.
+    history: Vec<String>,
 }
 
 impl InteractiveGame {
@@ -114,7 +116,13 @@ impl InteractiveGame {
             moves: 0,
             white_player,
             black_player,
+            history: Vec::new(),
         })
+    }
+
+    /// Every move played so far, as SAN.
+    pub fn history(&self) -> &[String] {
+        &self.history
     }
 
     pub fn position(&self) -> &Position {
@@ -173,9 +181,12 @@ impl InteractiveGame {
         engine.request_move_at_depth(&self.position, self.settings.depth)?;
         let mv = wait_for_move(engine)?;
 
+        let san = self.position.san_for(&mv).unwrap_or_else(|| mv.clone());
+
         match self.position.play_uci(&mv) {
             Ok(next) => {
                 self.position = next;
+                self.history.push(san);
                 self.moves += 1;
                 Ok(None)
             }
@@ -192,7 +203,12 @@ impl InteractiveGame {
         if !self.awaiting_human() {
             return Err(Error::InvalidInput("it is not the human's turn".into()));
         }
+        let san = self
+            .position
+            .san_for(text)
+            .unwrap_or_else(|| text.to_owned());
         self.position = self.position.play_uci(text)?;
+        self.history.push(san);
         self.moves += 1;
         Ok(())
     }

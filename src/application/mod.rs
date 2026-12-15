@@ -139,14 +139,54 @@ impl Session {
     /// tournament game between engines.
     ///
     /// The session's own game is replaced: the board must show what is being
-    /// played, not a stale position from before.
+    /// played, not a stale position from before. The move history is kept so
+    /// the move list reflects the game being watched.
     pub fn show_external_position(&mut self, position: Position) {
-        self.start = position.clone();
         self.accepted = position;
+        self.inspected = None;
+        self.variation = None;
+        self.variant = None;
+    }
+
+    /// Replaces the session with an external game, including its move list.
+    ///
+    /// Use this when a game starts; use [`Self::show_external_position`] for
+    /// each subsequent position so the history accumulates.
+    pub fn start_external_game(&mut self, start: Position) {
+        self.start = start.clone();
+        self.accepted = start;
         self.history.clear();
         self.inspected = None;
         self.variation = None;
         self.variant = None;
+    }
+
+    /// Appends a move to the external game's history.
+    pub fn record_external_move(&mut self, san: &str, position: Position) {
+        self.history.push(MoveRecord {
+            san: san.to_owned(),
+            uci: String::new(),
+            position: position.clone(),
+        });
+        self.accepted = position;
+        self.inspected = None;
+    }
+
+    /// Rebuilds the move list for an external game.
+    ///
+    /// The final position is supplied separately because the history only
+    /// carries move names, not the position after each one.
+    pub fn replace_external_history(&mut self, moves: &[String], final_position: Position) {
+        self.history = moves
+            .iter()
+            .map(|san| MoveRecord {
+                san: san.clone(),
+                uci: String::new(),
+                position: final_position.clone(),
+            })
+            .collect();
+        self.accepted = final_position;
+        self.inspected = None;
     }
 
     /// Starts a fresh game from the standard starting position.

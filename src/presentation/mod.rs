@@ -173,13 +173,12 @@ fn build_ui(app: &Application) {
                 match result {
                     Ok(()) => {
                         entry.set_text("");
-                        let position = interactive
-                            .borrow()
-                            .as_ref()
-                            .expect("game")
-                            .position()
-                            .clone();
-                        session.borrow_mut().show_external_position(position);
+                        let (position, history) = {
+                            let game = interactive.borrow();
+                            let game = game.as_ref().expect("game");
+                            (game.position().clone(), game.history().to_vec())
+                        };
+                        sync_external_game(&session, position, &history);
                         refresh();
                         status.set_text("your move played — engine thinking");
                         play_engine_reply(&interactive, &session, &refresh, &status);
@@ -597,7 +596,9 @@ fn build_ui(app: &Application) {
                     protocol: Protocol::Uci,
                     depth: 4,
                     max_moves: 300,
-                    opening,
+                    // No opening for a human game: the human must make the
+                    // first move, not watch the engine play it.
+                    opening: Vec::new(),
                 };
                 let game = match crate::application::tournament_runner::InteractiveGame::new(
                     settings,
@@ -611,9 +612,7 @@ fn build_ui(app: &Application) {
                     }
                 };
                 let position = game.position().clone();
-                session_for_run
-                    .borrow_mut()
-                    .show_external_position(position);
+                session_for_run.borrow_mut().start_external_game(position);
                 refresh_for_run();
                 *interactive.borrow_mut() = Some(game);
                 status.set_text(&format!("your game vs {} — make your move", pairing.black));
@@ -848,13 +847,12 @@ fn build_ui(app: &Application) {
                 };
                 match result {
                     Ok(()) => {
-                        let position = interactive
-                            .borrow()
-                            .as_ref()
-                            .expect("game")
-                            .position()
-                            .clone();
-                        session.borrow_mut().show_external_position(position);
+                        let (position, history) = {
+                            let game = interactive.borrow();
+                            let game = game.as_ref().expect("game");
+                            (game.position().clone(), game.history().to_vec())
+                        };
+                        sync_external_game(&session, position, &history);
                         refresh();
                         status.set_text("your move played — engine thinking");
                         play_engine_reply(&interactive, &session, &refresh, &status);
@@ -1212,7 +1210,8 @@ fn play_engine_reply(
             return gtk::glib::ControlFlow::Continue;
         };
         let position = game.position().clone();
-        session.borrow_mut().show_external_position(position);
+        let history = game.history().to_vec();
+        sync_external_game(&session, position, &history);
         refresh();
         match result {
             Ok(Some(outcome)) => {
@@ -1231,6 +1230,16 @@ fn play_engine_reply(
         }
         gtk::glib::ControlFlow::Break
     });
+}
+
+/// Mirrors an external game's position and move list into the session.
+///
+/// The move list is rebuilt from the game's own history, so the move panel
+/// always matches the board.
+fn sync_external_game(session: &Shared, position: Position, history: &[String]) {
+    let mut session = session.borrow_mut();
+    session.show_external_position(position.clone());
+    session.replace_external_history(history, position);
 }
 
 /// Points the variant dropdown at the session's actual variant.

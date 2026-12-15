@@ -15,14 +15,15 @@ fn en05_external_position_replaces_the_board() {
 }
 
 #[test]
-fn en05_external_position_clears_previous_history() {
+fn en05_external_position_keeps_previous_history() {
     let mut session = Session::default();
     session.play_coordinate_move("e2e4").expect("move");
     assert_eq!(session.history().len(), 1);
 
+    // A position update must not wipe the move list: the move panel has to
+    // keep matching the board.
     session.show_external_position(Position::default());
-    assert!(session.history().is_empty());
-    assert_eq!(session.inspected_index(), None);
+    assert_eq!(session.history().len(), 1);
 }
 
 #[test]
