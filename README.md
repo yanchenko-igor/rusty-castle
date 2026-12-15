@@ -14,27 +14,43 @@ Standalone does not mean implementation-complete: the decisions in [scope.md](sc
 
 ## Development scaffold
 
-The selected direction is Rust with GTK4/gtk-rs. The scaffold is a headless
-library with domain, application, adapter, and presentation boundaries; there
-is no GUI executable or GTK dependency yet. The original draft statements below
-describe the specification package before scaffolding was authorized.
+The selected direction is Rust with GTK4/gtk-rs. The project is a working
+desktop chess application with a headless-testable core.
 
-Run `cargo test --offline --no-run` to check compilation and
-`cargo test --offline --test acceptance` to observe the intentionally failing
-acceptance seeds. Run `cargo fmt --check` for formatting.
+```text
+src/
+├── domain/          # Shakmaty-backed positions, rules, editing
+├── application/     # Session commands, history, variations, engine sessions
+├── adapters/        # FEN, PGN, engine processes, preferences
+└── presentation/    # GTK4 window, board rendering, input
+```
 
-Tests cover GM-01 local moves, GM-02 history inspection, FN-01 FEN import,
-FN-03 rejection integrity, and EN-01/02 protocol initialization. They are not
-exhaustive conformance coverage. Move/FEN fixtures provisionally use ordinary
-chess with the FEN en-passant target retained after a double pawn move.
-Protocol initialization fixtures are proposed profiles requiring confirmation
-against normative references during Stage 0; they do not establish conformance.
-The opaque FEN-backed position is temporary scaffold storage, not the final
-variant-capable domain model. Feature methods return explicit unimplemented
-errors rather than pretend to succeed. Tests must remain RED for this task.
+Run `cargo run` to launch the application. Run `cargo test` for the suite and
+`cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` for hygiene.
 
-See [PLAN.md](PLAN.md) for staged delivery. No live engine, network connection,
-file persistence, or UI behavior is implemented by this scaffold.
+### Implemented
+
+- Ordinary-chess rules via Shakmaty (GPL-3.0-or-later), behind the domain boundary
+- Click-to-move with legal-move highlighting, typed UCI/SAN entry
+- Promotion picker including underpromotion
+- Move list with click-to-inspect and `|<` `<` `>` `>|` navigation
+- Keyboard navigation (arrows, Home, End)
+- Variations: playing from history branches without altering the main line; Revert discards the branch
+- Position editing mode (click cycles pieces), side-to-move flip
+- PGN open/save with semantic round trips and nonstandard starts
+- Engine play over UCI and CECP subprocesses
+- Window preferences persisted across sessions
+
+### Not yet implemented
+
+- Clocks and time controls
+- Engine-vs-engine play and side selection
+- Analysis, PVs, training
+- Variants, tournaments, ICS
+- Drag-and-drop input
+- Piece geometry for rooks and bishops is approximate
+
+See [PLAN.md](PLAN.md) for staged delivery.
 
 ## Reading order
 
