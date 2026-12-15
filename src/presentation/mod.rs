@@ -353,14 +353,19 @@ fn build_ui(app: &Application) {
     games_dropdown.set_sensitive(false);
 
     // Tournament panel: create a round-robin from comma-separated names.
+    let active_tournament: Rc<RefCell<Option<crate::application::tournament::Tournament>>> =
+        Rc::new(RefCell::new(None));
     let tournament_bar = gtk::Box::new(Orientation::Horizontal, 4);
     let tournament_entry = gtk::Entry::builder()
         .placeholder_text("Players: A, B, C")
         .hexpand(true)
         .build();
     let tournament_button = gtk::Button::with_label("Tournament");
+    let run_tournament_button = gtk::Button::with_label("Run");
+    run_tournament_button.set_sensitive(false);
     tournament_bar.append(&tournament_entry);
     tournament_bar.append(&tournament_button);
+    tournament_bar.append(&run_tournament_button);
 
     let tournament_label = gtk::Label::new(Some(""));
     tournament_label.set_xalign(0.0);
@@ -438,6 +443,8 @@ fn build_ui(app: &Application) {
         let tournament_entry = tournament_entry.clone();
         let tournament_label = tournament_label.clone();
         let status = status.clone();
+        let active_tournament = active_tournament.clone();
+        let run_tournament_button = run_tournament_button.clone();
         tournament_button.connect_clicked(move |_| {
             let text = tournament_entry.text().to_string();
             let participants: Vec<String> = text
@@ -469,6 +476,87 @@ fn build_ui(app: &Application) {
             }
             tournament_label.set_text(&lines.join("\n"));
             status.set_text("tournament created");
+            *active_tournament.borrow_mut() = Some(tournament);
+            run_tournament_button.set_sensitive(true);
+        });
+    }
+
+    // Running the tournament plays every scheduled game between engines.
+    {
+        let active_tournament = active_tournament.clone();
+        let tournament_label = tournament_label.clone();
+        let status = status.clone();
+        let engine_entry = engine_entry.clone();
+        let run_button = run_tournament_button.clone();
+        let run_button_for_handler = run_button.clone();
+        run_button.connect_clicked(move |_| {
+            let run_button = run_button_for_handler.clone();
+            let Some(tournament) = active_tournament.borrow().clone() else {
+                status.set_text("create a tournament first");
+                return;
+            };
+            let engine = engine_entry.text().to_string();
+            if engine.trim().is_empty() {
+                status.set_text("enter an engine command first");
+                return;
+            }
+
+            let settings = crate::application::tournament_runner::GameSettings {
+                white: engine.clone(),
+                black: engine,
+                protocol: Protocol::Uci,
+                depth: 4,
+                max_moves: 300,
+            };
+            let schedule = tournament.schedule();
+            let mut progress = crate::application::tournament::Progress::new();
+
+            // Play on a worker thread so the window stays responsive.
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let result = crate::application::tournament_runner::run_tournament(
+                    &settings,
+                    &mut progress,
+                    &schedule,
+                    |pairing, result| {
+                        let _ = sender.send((pairing.clone(), result));
+                    },
+                );
+                let _ = sender.send((
+                    crate::application::tournament::Pairing {
+                        round: 0,
+                        white: String::new(),
+                        black: String::new(),
+                    },
+                    match result {
+                        Ok(()) => crate::application::tournament::GameResult::Draw,
+                        Err(_) => crate::application::tournament::GameResult::Draw,
+                    },
+                ));
+            });
+
+            let tournament_label = tournament_label.clone();
+            let status_for_timer = status.clone();
+            let run_button_for_timer = run_button.clone();
+            let mut lines: Vec<String> = Vec::new();
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+                while let Ok((pairing, result)) = receiver.try_recv() {
+                    if pairing.round == 0 {
+                        // Sentinel: the run finished.
+                        run_button_for_timer.set_sensitive(true);
+                        status_for_timer.set_text("tournament finished");
+                        return gtk::glib::ControlFlow::Break;
+                    }
+                    lines.push(format!(
+                        "{} - {}: {:?}",
+                        pairing.white, pairing.black, result
+                    ));
+                    tournament_label.set_text(&lines.join("\n"));
+                }
+                gtk::glib::ControlFlow::Continue
+            });
+            run_button.set_sensitive(false);
+            status.set_text("tournament running");
         });
     }
 
