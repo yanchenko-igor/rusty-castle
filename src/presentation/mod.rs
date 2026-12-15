@@ -54,9 +54,22 @@ fn build_ui(app: &Application) {
         let status = status.clone();
         let moves = moves.clone();
         Rc::new(move || {
-            let session = session.borrow();
-            status.set_text(&session.status_text());
-            rebuild_move_list(&moves, &session);
+            // Snapshot state, then release the borrow before touching widgets:
+            // selecting a row re-enters the row-selected handler.
+            let (status_text, history, inspected) = {
+                let session = session.borrow();
+                (
+                    session.status_text(),
+                    session
+                        .history()
+                        .iter()
+                        .map(|record| record.san.clone())
+                        .collect::<Vec<_>>(),
+                    session.inspected_index(),
+                )
+            };
+            status.set_text(&status_text);
+            rebuild_move_list(&moves, &history, inspected);
             board.queue_draw();
         })
     };
@@ -135,7 +148,10 @@ fn build_ui(app: &Application) {
         moves.connect_row_selected(move |_, row| {
             let Some(row) = row else { return };
             let ply = row.index() as usize;
-            if session.borrow_mut().inspect_ply(ply).is_ok() {
+            // Release the borrow before refreshing: refresh rebuilds the list
+            // and re-selects a row, which re-enters this handler.
+            let changed = session.borrow_mut().inspect_ply(ply).is_ok();
+            if changed {
                 refresh();
             }
         });
@@ -163,26 +179,32 @@ fn build_ui(app: &Application) {
                 return;
             }
             let index = (rank * 8 + file) as usize;
-            let mut selected = selected.borrow_mut();
-            match *selected {
-                None => *selected = Some(index),
-                Some(from) => {
-                    *selected = None;
-                    let text = square_name(from) + &square_name(index);
-                    let result = {
-                        let mut session = session.borrow_mut();
-                        session
-                            .play_coordinate_move(&text)
-                            .or_else(|_| session.play_san_move(&text))
-                    };
-                    match result {
-                        Ok(()) => {
-                            refresh();
-                            ask_engine();
-                        }
-                        Err(error) => status.set_text(&format!("{error}")),
+            let from = {
+                let mut selected = selected.borrow_mut();
+                match *selected {
+                    None => {
+                        *selected = Some(index);
+                        return;
+                    }
+                    Some(from) => {
+                        *selected = None;
+                        from
                     }
                 }
+            };
+            let text = square_name(from) + &square_name(index);
+            let result = {
+                let mut session = session.borrow_mut();
+                session
+                    .play_coordinate_move(&text)
+                    .or_else(|_| session.play_san_move(&text))
+            };
+            match result {
+                Ok(()) => {
+                    refresh();
+                    ask_engine();
+                }
+                Err(error) => status.set_text(&format!("{error}")),
             }
         });
         board.add_controller(click);
@@ -349,25 +371,25 @@ fn build_ui(app: &Application) {
     window.present();
 }
 
-fn rebuild_move_list(moves: &ListBox, session: &Session) {
+fn rebuild_move_list(moves: &ListBox, history: &[String], inspected: Option<usize>) {
     while let Some(child) = moves.first_child() {
         moves.remove(&child);
     }
     let start = gtk::Label::new(Some("Start"));
     start.set_xalign(0.0);
     moves.append(&start);
-    for (index, record) in session.history().iter().enumerate() {
+    for (index, san) in history.iter().enumerate() {
         let number = index / 2 + 1;
         let label = if index % 2 == 0 {
-            format!("{number}. {}", record.san)
+            format!("{number}. {san}")
         } else {
-            format!("{number}... {}", record.san)
+            format!("{number}... {san}")
         };
         let row = gtk::Label::new(Some(&label));
         row.set_xalign(0.0);
         moves.append(&row);
     }
-    let selected = session.inspected_index().unwrap_or(session.history().len());
+    let selected = inspected.unwrap_or(history.len());
     if let Some(row) = moves.row_at_index(selected as i32) {
         moves.select_row(Some(&row));
     }
