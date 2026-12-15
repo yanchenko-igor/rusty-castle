@@ -25,7 +25,7 @@ fn gm02_history_inspection_preserves_live_position() {
     session.play_coordinate_move("e2e4").expect("legal move");
     let live = session.accepted_position().clone();
     session.inspect_ply(0).expect("inspect start");
-    assert_eq!(session.inspected_position(), &initial);
+    assert_eq!(session.inspected_position().fen(), initial.fen());
     assert_eq!(session.accepted_position(), &live);
 }
 

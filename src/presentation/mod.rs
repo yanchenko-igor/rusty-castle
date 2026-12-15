@@ -1,13 +1,18 @@
 //! GTK4 presentation: widgets project application state and submit intent.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gtk4 as gtk;
 
 use gtk::prelude::*;
-use gtk::{Application, ApplicationWindow, DrawingArea, Orientation};
+use gtk::{Application, ApplicationWindow, DrawingArea, ListBox, Orientation, ScrolledWindow};
 
 use crate::application::Session;
 
 const APP_ID: &str = "local.forgejo.igor.RsBoard";
+
+type Shared = Rc<RefCell<Session>>;
 
 pub fn run() -> gtk::glib::ExitCode {
     let app = Application::builder().application_id(APP_ID).build();
@@ -16,7 +21,7 @@ pub fn run() -> gtk::glib::ExitCode {
 }
 
 fn build_ui(app: &Application) {
-    let session = std::rc::Rc::new(std::cell::RefCell::new(Session::default()));
+    let session: Shared = Rc::new(RefCell::new(Session::default()));
 
     let board = DrawingArea::builder()
         .content_width(480)
@@ -25,23 +30,33 @@ fn build_ui(app: &Application) {
         .vexpand(true)
         .build();
 
-    {
-        let session = session.clone();
-        board.set_draw_func(move |area, cr, width, height| {
-            draw_board(area, cr, width, height, &session.borrow());
-        });
-    }
-
-    let status = gtk::Label::new(Some("White to move"));
+    let status = gtk::Label::new(Some(&session.borrow().status_text()));
     status.set_xalign(0.0);
+    status.set_selectable(true);
+
+    let moves = ListBox::new();
+    moves.set_selection_mode(gtk::SelectionMode::Single);
 
     let entry = gtk::Entry::builder()
         .placeholder_text("Move (e2e4 or Nf3)")
         .build();
 
-    {
+    let refresh = {
         let session = session.clone();
         let board = board.clone();
+        let status = status.clone();
+        let moves = moves.clone();
+        Rc::new(move || {
+            let session = session.borrow();
+            status.set_text(&session.status_text());
+            rebuild_move_list(&moves, &session);
+            board.queue_draw();
+        })
+    };
+
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
         let status = status.clone();
         entry.connect_activate(move |entry| {
             let text = entry.text().to_string();
@@ -54,40 +69,164 @@ fn build_ui(app: &Application) {
             match result {
                 Ok(()) => {
                     entry.set_text("");
-                    status.set_text(&session.borrow().status_text());
-                    board.queue_draw();
+                    refresh();
                 }
                 Err(error) => status.set_text(&format!("{error}")),
             }
         });
     }
 
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        moves.connect_row_selected(move |_, row| {
+            let Some(row) = row else { return };
+            let ply = row.index() as usize;
+            if session.borrow_mut().inspect_ply(ply).is_ok() {
+                refresh();
+            }
+        });
+    }
+
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        let board_for_click = board.clone();
+        let selected: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
+        let click = gtk::GestureClick::new();
+        click.connect_pressed(move |_, _, x, y| {
+            let width = board_for_click.width() as f64;
+            let height = board_for_click.height() as f64;
+            let size = width.min(height);
+            if size <= 0.0 {
+                return;
+            }
+            let cell = size / 8.0;
+            let file = (x / cell).floor() as i64;
+            let rank = (y / cell).floor() as i64;
+            if !(0..8).contains(&file) || !(0..8).contains(&rank) {
+                return;
+            }
+            let index = (rank * 8 + file) as usize;
+            let mut selected = selected.borrow_mut();
+            match *selected {
+                None => *selected = Some(index),
+                Some(from) => {
+                    *selected = None;
+                    let text = square_name(from) + &square_name(index);
+                    let result = {
+                        let mut session = session.borrow_mut();
+                        session
+                            .play_coordinate_move(&text)
+                            .or_else(|_| session.play_san_move(&text))
+                    };
+                    match result {
+                        Ok(()) => refresh(),
+                        Err(error) => status.set_text(&format!("{error}")),
+                    }
+                }
+            }
+        });
+        board.add_controller(click);
+    }
+
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        board.set_draw_func(move |_, cr, width, height| {
+            draw_board(cr, width, height, &session.borrow());
+        });
+        let _ = &refresh;
+    }
+
+    let nav = gtk::Box::new(Orientation::Horizontal, 4);
+    for (label, action) in [("|<", 0u8), ("<", 1), (">", 2), (">|", 3)] {
+        let button = gtk::Button::with_label(label);
+        let session = session.clone();
+        let refresh = refresh.clone();
+        button.connect_clicked(move |_| {
+            let result = {
+                let mut session = session.borrow_mut();
+                match action {
+                    0 => session.to_start(),
+                    1 => session.step_back(),
+                    2 => session.step_forward(),
+                    _ => session.to_end(),
+                }
+            };
+            if result.is_ok() {
+                refresh();
+            }
+        });
+        nav.append(&button);
+    }
+
+    let move_scroll = ScrolledWindow::builder()
+        .child(&moves)
+        .vexpand(true)
+        .min_content_height(120)
+        .build();
+
+    let side = gtk::Box::new(Orientation::Vertical, 6);
+    side.set_width_request(220);
+    side.append(&nav);
+    side.append(&move_scroll);
+
+    let main_row = gtk::Box::new(Orientation::Horizontal, 12);
+    main_row.append(&board);
+    main_row.append(&side);
+
     let content = gtk::Box::new(Orientation::Vertical, 8);
     content.set_margin_top(12);
     content.set_margin_bottom(12);
     content.set_margin_start(12);
     content.set_margin_end(12);
-    content.append(&board);
+    content.append(&main_row);
     content.append(&status);
     content.append(&entry);
 
     let window = ApplicationWindow::builder()
         .application(app)
         .title("rs-board")
-        .default_width(560)
-        .default_height(640)
+        .default_width(820)
+        .default_height(680)
         .child(&content)
         .build();
     window.present();
 }
 
-fn draw_board(
-    area: &DrawingArea,
-    cr: &gtk::cairo::Context,
-    width: i32,
-    height: i32,
-    session: &Session,
-) {
+fn rebuild_move_list(moves: &ListBox, session: &Session) {
+    while let Some(child) = moves.first_child() {
+        moves.remove(&child);
+    }
+    let start = gtk::Label::new(Some("Start"));
+    start.set_xalign(0.0);
+    moves.append(&start);
+    for (index, record) in session.history().iter().enumerate() {
+        let number = index / 2 + 1;
+        let label = if index % 2 == 0 {
+            format!("{number}. {}", record.san)
+        } else {
+            format!("{number}... {}", record.san)
+        };
+        let row = gtk::Label::new(Some(&label));
+        row.set_xalign(0.0);
+        moves.append(&row);
+    }
+    let selected = session.inspected_index().unwrap_or(session.history().len());
+    if let Some(row) = moves.row_at_index(selected as i32) {
+        moves.select_row(Some(&row));
+    }
+}
+
+fn square_name(index: usize) -> String {
+    let file = (b'a' + (index % 8) as u8) as char;
+    let rank = (b'8' - (index / 8) as u8) as char;
+    format!("{file}{rank}")
+}
+
+fn draw_board(cr: &gtk::cairo::Context, width: i32, height: i32, session: &Session) {
     let size = width.min(height) as f64;
     let cell = size / 8.0;
     let squares = session.inspected_position().squares();
@@ -140,6 +279,4 @@ fn draw_board(
         cr.move_to(x, y);
         let _ = cr.show_text(&text);
     }
-
-    let _ = area;
 }

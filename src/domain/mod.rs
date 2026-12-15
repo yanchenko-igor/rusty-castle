@@ -58,6 +58,13 @@ impl Position {
         Ok(Self { chess })
     }
 
+    /// SAN for a move entered as UCI, when it is legal.
+    pub fn san_for(&self, text: &str) -> Option<String> {
+        let uci: shakmaty::uci::UciMove = text.parse().ok()?;
+        let mv = uci.to_move(&self.chess).ok()?;
+        Some(shakmaty::san::SanPlus::from_move(self.chess.clone(), mv).to_string())
+    }
+
     /// Piece placement as 64 entries, rank 8 first, file a first.
     pub fn squares(&self) -> Vec<Option<(char, bool)>> {
         let board = self.chess.board();
