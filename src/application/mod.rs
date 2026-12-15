@@ -4,7 +4,9 @@ pub mod analysis;
 pub mod annotation;
 pub mod clock;
 pub mod collection;
+pub mod engine_change;
 pub mod engine_session;
+pub mod tournament;
 pub mod training;
 
 use crate::{Error, adapters::notation, domain::Position};
