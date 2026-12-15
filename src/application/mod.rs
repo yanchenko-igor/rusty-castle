@@ -1,7 +1,10 @@
 //! Commands own accepted state; widgets will submit intent.
 
+pub mod analysis;
+pub mod annotation;
 pub mod clock;
 pub mod engine_session;
+pub mod training;
 
 use crate::{Error, adapters::notation, domain::Position};
 

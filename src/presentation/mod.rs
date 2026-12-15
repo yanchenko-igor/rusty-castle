@@ -287,11 +287,35 @@ fn build_ui(app: &Application) {
     let clock_button = gtk::Button::with_label("Start 5+0");
     clock_bar.append(&clock_button);
 
+    // Analysis panel: score, depth, and the principal variation.
+    let analysis_label = gtk::Label::new(Some(""));
+    analysis_label.set_xalign(0.0);
+    analysis_label.set_wrap(true);
+    analysis_label.set_selectable(true);
+    analysis_label.add_css_class("monospace");
+
+    let analysis_bar = gtk::Box::new(Orientation::Horizontal, 4);
+    let analyse_button = gtk::Button::with_label("Analyse");
+    analysis_bar.append(&analyse_button);
+
+    // Annotation controls for the inspected ply.
+    let annotation_bar = gtk::Box::new(Orientation::Horizontal, 4);
+    let comment_entry = gtk::Entry::builder()
+        .placeholder_text("Comment")
+        .hexpand(true)
+        .build();
+    let comment_button = gtk::Button::with_label("Set");
+    annotation_bar.append(&comment_entry);
+    annotation_bar.append(&comment_button);
+
     let side = gtk::Box::new(Orientation::Vertical, 6);
     side.set_width_request(220);
     side.append(&file_bar);
     side.append(&engine_bar);
     side.append(&clock_bar);
+    side.append(&analysis_bar);
+    side.append(&analysis_label);
+    side.append(&annotation_bar);
     side.append(&nav);
     side.append(&move_scroll);
 
@@ -508,6 +532,83 @@ fn build_ui(app: &Application) {
                 status.set_text(&format!("{error}"));
             }
             gtk::glib::ControlFlow::Continue
+        });
+    }
+
+    // Analysis: ask the engine about the inspected position.
+    {
+        let session = session.clone();
+        let engine_slot = engine_slot.clone();
+        let analysis_label = analysis_label.clone();
+        let status = status.clone();
+        analyse_button.connect_clicked(move |_| {
+            let position = session.borrow().inspected_position().clone();
+            let fen = position.fen();
+            let mut slot = engine_slot.borrow_mut();
+            let Some(engine) = slot.as_mut() else {
+                status.set_text("start an engine first");
+                return;
+            };
+            if let Err(error) = engine.request_analysis(&position, 12) {
+                status.set_text(&format!("analysis: {error}"));
+                return;
+            }
+            drop(slot);
+
+            let engine_slot = engine_slot.clone();
+            let analysis_label = analysis_label.clone();
+            let status = status.clone();
+            let session = session.clone();
+            let mut analysis = crate::application::analysis::Analysis::default();
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+                let finished = {
+                    let slot = engine_slot.borrow();
+                    match slot.as_ref() {
+                        Some(engine) => engine.poll_analysis(&mut analysis),
+                        None => true,
+                    }
+                };
+                // Analysis is only shown while the inspected position is the
+                // one it was requested for.
+                let current = session.borrow().inspected_position().fen();
+                if crate::application::analysis::ensure_bound(&fen, &current).is_err() {
+                    analysis_label.set_text("");
+                    return gtk::glib::ControlFlow::Break;
+                }
+                if let Some(best) = analysis.best() {
+                    let score = crate::application::analysis::format_score(best.score);
+                    let pv = best.moves.join(" ");
+                    analysis_label.set_text(&format!("depth {}  {score}\n{pv}", analysis.depth));
+                }
+                if finished {
+                    if analysis.is_empty() {
+                        status.set_text("analysis produced no lines");
+                    }
+                    gtk::glib::ControlFlow::Break
+                } else {
+                    gtk::glib::ControlFlow::Continue
+                }
+            });
+        });
+    }
+
+    // Annotation: attach a comment to the inspected ply.
+    {
+        let session = session.clone();
+        let annotations: Rc<RefCell<crate::application::annotation::Annotations>> = Rc::new(
+            RefCell::new(crate::application::annotation::Annotations::default()),
+        );
+        let comment_entry = comment_entry.clone();
+        let status = status.clone();
+        comment_button.connect_clicked(move |_| {
+            let text = comment_entry.text().to_string();
+            if text.trim().is_empty() {
+                return;
+            }
+            let ply = session.borrow().inspected_index().unwrap_or(0);
+            annotations.borrow_mut().set_comment(ply, &text);
+            comment_entry.set_text("");
+            status.set_text(&format!("comment set on ply {ply}"));
         });
     }
 

@@ -45,6 +45,63 @@ impl EngineSession {
         Ok(())
     }
 
+    /// Asks the engine to analyse a position, collecting score and PVs.
+    pub fn request_analysis(&mut self, position: &Position, depth: u32) -> Result<(), Error> {
+        match self.protocol {
+            Protocol::Uci => {
+                self.engine.send("ucinewgame")?;
+                self.engine
+                    .send(&format!("position fen {}", position.fen()))?;
+                self.engine.send(&format!("go depth {depth}"))?;
+            }
+            Protocol::Cecp => {
+                self.engine.send("new")?;
+                self.engine.send(&format!("setboard {}", position.fen()))?;
+                self.engine.send("analyze")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Drains pending analysis lines into the given accumulator.
+    ///
+    /// Returns `true` when the engine signalled the end of its search.
+    pub fn poll_analysis(&self, analysis: &mut crate::application::analysis::Analysis) -> bool {
+        let mut finished = false;
+        while let Some(event) = self.engine.try_recv() {
+            let EngineEvent::Line(line) = event else {
+                continue;
+            };
+            match self.protocol {
+                Protocol::Uci => {
+                    if line.starts_with("bestmove") {
+                        finished = true;
+                        continue;
+                    }
+                    if let Some((variation, nodes, time)) =
+                        crate::application::analysis::parse_uci_info_full(&line)
+                    {
+                        if let Some(nodes) = nodes {
+                            analysis.nodes = Some(nodes);
+                        }
+                        if let Some(time) = time {
+                            analysis.time = Some(time);
+                        }
+                        crate::application::analysis::merge(analysis, variation);
+                    }
+                }
+                Protocol::Cecp => {
+                    if let Some(variation) =
+                        crate::application::analysis::parse_cecp_thinking(&line)
+                    {
+                        crate::application::analysis::merge(analysis, variation);
+                    }
+                }
+            }
+        }
+        finished
+    }
+
     /// Polls for the engine's chosen move, if it has produced one.
     pub fn poll_move(&self) -> Option<Result<String, Error>> {
         while let Some(event) = self.engine.try_recv() {
