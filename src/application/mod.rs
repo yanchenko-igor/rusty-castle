@@ -179,6 +179,22 @@ impl Session {
         }
     }
 
+    /// Legal destinations for a square, variant-aware.
+    pub fn legal_targets(&self, from: usize) -> Vec<usize> {
+        match &self.variant {
+            Some(variant) => variant.legal_targets(from),
+            None => self.inspected_position().legal_targets(from),
+        }
+    }
+
+    /// Whether a move is a promotion, variant-aware.
+    pub fn is_promotion(&self, from: usize, to: usize) -> bool {
+        match &self.variant {
+            Some(variant) => variant.is_promotion(from, to),
+            None => self.accepted_position().is_promotion(from, to),
+        }
+    }
+
     /// Restarts the current game from its starting position.
     ///
     /// Keeps the start position (including any edited setup) but discards all

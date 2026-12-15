@@ -510,10 +510,7 @@ fn build_ui(app: &Application) {
             };
 
             // A promotion needs a piece choice before the move is played.
-            let promotion = session
-                .borrow()
-                .accepted_position()
-                .is_promotion(from, index);
+            let promotion = session.borrow().is_promotion(from, index);
             let suffix = if promotion {
                 match ask_promotion(&window_for_click) {
                     Some(piece) => piece,
@@ -925,7 +922,6 @@ pub fn draw_board(
         Some(variant) => variant.squares(),
         None => session.inspected_position().squares(),
     };
-    let position = session.inspected_position();
 
     for rank in 0..8 {
         for file in 0..8 {
@@ -949,7 +945,7 @@ pub fn draw_board(
         cr.rectangle(file * cell, rank * cell, cell, cell);
         let _ = cr.fill();
 
-        for target in position.legal_targets(from) {
+        for target in session.legal_targets(from) {
             let file = (target % 8) as f64;
             let rank = (target / 8) as f64;
             cr.set_source_rgba(0.15, 0.35, 0.75, 0.55);

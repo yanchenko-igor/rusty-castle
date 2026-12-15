@@ -128,6 +128,48 @@ impl VariantPositionState {
         self.position.is_game_over()
     }
 
+    /// Whether the piece on `from` may move to `to` in this variant.
+    pub fn is_legal_move(&self, from: usize, to: usize) -> bool {
+        let (Some(from), Some(to)) = (square(from), square(to)) else {
+            return false;
+        };
+        self.position
+            .legal_moves()
+            .iter()
+            .any(|mv| mv.from() == Some(from) && mv.to() == to)
+    }
+
+    /// Legal destination squares for the piece on `from`.
+    pub fn legal_targets(&self, from: usize) -> Vec<usize> {
+        let Some(from) = square(from) else {
+            return Vec::new();
+        };
+        self.position
+            .legal_moves()
+            .iter()
+            .filter(|mv| mv.from() == Some(from))
+            .filter_map(|mv| index_of(mv.to()))
+            .collect()
+    }
+
+    /// Whether moving `from` to `to` is a promotion in this variant.
+    pub fn is_promotion(&self, from: usize, to: usize) -> bool {
+        let (Some(from), Some(to)) = (square(from), square(to)) else {
+            return false;
+        };
+        self.position.legal_moves().iter().any(|mv| {
+            mv.from() == Some(from)
+                && mv.to() == to
+                && matches!(
+                    mv,
+                    shakmaty::Move::Normal {
+                        promotion: Some(_),
+                        ..
+                    }
+                )
+        })
+    }
+
     /// The result, when the variant's ending condition is met.
     pub fn outcome(&self) -> Option<String> {
         let outcome = self.position.outcome();
@@ -184,4 +226,22 @@ impl VariantPositionState {
         }
         out
     }
+}
+
+/// Converts a board index (0 = a8, 63 = h1) to a shakmaty square.
+fn square(index: usize) -> Option<shakmaty::Square> {
+    if index >= 64 {
+        return None;
+    }
+    let rank = 7 - (index / 8);
+    let file = index % 8;
+    Some(shakmaty::Square::new((rank * 8 + file) as u32))
+}
+
+/// Converts a shakmaty square to a board index (0 = a8, 63 = h1).
+fn index_of(square: shakmaty::Square) -> Option<usize> {
+    let raw = usize::from(square);
+    let rank = raw / 8;
+    let file = raw % 8;
+    Some((7 - rank) * 8 + file)
 }
