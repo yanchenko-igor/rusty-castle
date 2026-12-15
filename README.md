@@ -38,14 +38,19 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Variations: playing from history branches without altering the main line; Revert discards the branch
 - Position editing mode (click cycles pieces), side-to-move flip
 - PGN open/save with semantic round trips and nonstandard starts
+- Multi-game collections with a game selector, filtering, and export
 - Engine play over UCI and CECP subprocesses
+- Engine analysis: score, depth, and principal variations bound to their position
+- Move annotations: comments and numeric annotation glyphs
+- Training mode: guess the move with navigation disabled
+- Clocks: incremental and per-move, stopping on game end
 - Window preferences persisted across sessions
+- Board coordinates and single-instance application
 
 ### Not yet implemented
 
-- Clocks and time controls
 - Engine-vs-engine play and side selection
-- Analysis, PVs, training
+- Opening books and EPD suites
 - Variants, tournaments, ICS
 - Drag-and-drop input
 - Piece geometry for rooks and bishops is approximate
