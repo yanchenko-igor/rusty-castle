@@ -856,7 +856,8 @@ fn build_ui(app: &Application) {
                             .clone();
                         session.borrow_mut().show_external_position(position);
                         refresh();
-                        status.set_text("your move played");
+                        status.set_text("your move played — engine thinking");
+                        play_engine_reply(&interactive, &session, &refresh, &status);
                     }
                     Err(error) => status.set_text(&format!("{error}")),
                 }
@@ -1183,10 +1184,18 @@ fn play_engine_reply(
     status: &gtk::Label,
 ) {
     // The engine call blocks, so move the game into a worker and back.
+    // Taking the game also acts as a lock: a second concurrent call finds
+    // nothing and returns, so the engine never plays two moves at once.
     let taken = interactive.borrow_mut().take();
     let Some(mut game) = taken else {
         return;
     };
+
+    // If the engine is not to move, put the game back untouched.
+    if game.awaiting_human() {
+        *interactive.borrow_mut() = Some(game);
+        return;
+    }
 
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -1211,6 +1220,7 @@ fn play_engine_reply(
                 *interactive.borrow_mut() = None;
             }
             Ok(None) => {
+                // The engine moved; it is the human's turn again.
                 status.set_text("your move");
                 *interactive.borrow_mut() = Some(game);
             }
