@@ -168,8 +168,15 @@ fn build_ui(app: &Application) {
         .min_content_height(120)
         .build();
 
+    let file_bar = gtk::Box::new(Orientation::Horizontal, 4);
+    let open_button = gtk::Button::with_label("Open PGN");
+    let save_button = gtk::Button::with_label("Save PGN");
+    file_bar.append(&open_button);
+    file_bar.append(&save_button);
+
     let side = gtk::Box::new(Orientation::Vertical, 6);
     side.set_width_request(220);
+    side.append(&file_bar);
     side.append(&nav);
     side.append(&move_scroll);
 
@@ -193,6 +200,62 @@ fn build_ui(app: &Application) {
         .default_height(680)
         .child(&content)
         .build();
+
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        let window = window.clone();
+        open_button.connect_clicked(move |_| {
+            let dialog = gtk::FileDialog::builder().title("Open PGN").build();
+            let session = session.clone();
+            let refresh = refresh.clone();
+            let status = status.clone();
+            dialog.open(Some(&window), gtk::gio::Cancellable::NONE, move |result| {
+                let Ok(file) = result else { return };
+                let Some(path) = file.path() else { return };
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => match crate::adapters::pgn::parse_pgn(&text) {
+                        Ok(games) => {
+                            let mut session = session.borrow_mut();
+                            if let Err(error) = session.load_game(&games[0]) {
+                                status.set_text(&format!("{error}"));
+                            } else {
+                                drop(session);
+                                refresh();
+                            }
+                        }
+                        Err(error) => status.set_text(&format!("{error}")),
+                    },
+                    Err(error) => status.set_text(&format!("read failed: {error}")),
+                }
+            });
+        });
+    }
+
+    {
+        let session = session.clone();
+        let status = status.clone();
+        let window = window.clone();
+        save_button.connect_clicked(move |_| {
+            let dialog = gtk::FileDialog::builder()
+                .title("Save PGN")
+                .initial_name("game.pgn")
+                .build();
+            let session = session.clone();
+            let status = status.clone();
+            dialog.save(Some(&window), gtk::gio::Cancellable::NONE, move |result| {
+                let Ok(file) = result else { return };
+                let Some(path) = file.path() else { return };
+                let text = crate::adapters::pgn::write_pgn(&[session.borrow().to_game()]);
+                match std::fs::write(&path, text) {
+                    Ok(()) => status.set_text(&format!("saved {}", path.display())),
+                    Err(error) => status.set_text(&format!("write failed: {error}")),
+                }
+            });
+        });
+    }
+
     window.present();
 }
 

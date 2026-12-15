@@ -130,4 +130,49 @@ impl Session {
             None => shown,
         }
     }
+
+    /// Replaces the session with an imported game.
+    pub fn load_game(&mut self, game: &crate::adapters::pgn::Game) -> Result<(), Error> {
+        let start = match game.tag("FEN") {
+            Some(fen) => Position::from_fen(fen)?,
+            None => Position::default(),
+        };
+        let mut position = start.clone();
+        let mut history = Vec::with_capacity(game.moves.len());
+        for san in &game.moves {
+            let next = position.play_san(san)?;
+            history.push(MoveRecord {
+                san: san.clone(),
+                uci: String::new(),
+                position: next.clone(),
+            });
+            position = next;
+        }
+        self.start = start;
+        self.accepted = position;
+        self.history = history;
+        self.inspected = None;
+        Ok(())
+    }
+
+    /// Exports the accepted game as PGN.
+    pub fn to_game(&self) -> crate::adapters::pgn::Game {
+        let mut tags = vec![
+            ("Event".to_owned(), "rs-board".to_owned()),
+            ("Result".to_owned(), "*".to_owned()),
+        ];
+        if self.start.fen() != Position::default().fen() {
+            tags.push(("SetUp".to_owned(), "1".to_owned()));
+            tags.push(("FEN".to_owned(), self.start.fen()));
+        }
+        crate::adapters::pgn::Game {
+            tags,
+            moves: self
+                .history
+                .iter()
+                .map(|record| record.san.clone())
+                .collect(),
+            result: Some("*".to_owned()),
+        }
+    }
 }
