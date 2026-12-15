@@ -133,9 +133,14 @@ fn build_ui(app: &Application) {
             let text = entry.text().to_string();
             let result = {
                 let mut session = session.borrow_mut();
-                session
-                    .play_coordinate_move(&text)
-                    .or_else(|_| session.play_san_move(&text))
+                // While inspecting history, a move starts a variation.
+                if session.inspected_index().is_some() {
+                    session.play_variation_move(&text)
+                } else {
+                    session
+                        .play_coordinate_move(&text)
+                        .or_else(|_| session.play_san_move(&text))
+                }
             };
             match result {
                 Ok(()) => {
@@ -201,6 +206,21 @@ fn build_ui(app: &Application) {
         });
         nav.append(&button);
     }
+
+    let revert_button = gtk::Button::with_label("Revert");
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        revert_button.connect_clicked(move |_| {
+            let result = session.borrow_mut().revert_variation();
+            match result {
+                Ok(()) => refresh(),
+                Err(error) => status.set_text(&format!("{error}")),
+            }
+        });
+    }
+    nav.append(&revert_button);
 
     let move_scroll = ScrolledWindow::builder()
         .child(&moves)
@@ -332,9 +352,13 @@ fn build_ui(app: &Application) {
             let text = square_name(from) + &square_name(index) + suffix;
             let result = {
                 let mut session = session.borrow_mut();
-                session
-                    .play_coordinate_move(&text)
-                    .or_else(|_| session.play_san_move(&text))
+                if session.inspected_index().is_some() {
+                    session.play_variation_move(&text)
+                } else {
+                    session
+                        .play_coordinate_move(&text)
+                        .or_else(|_| session.play_san_move(&text))
+                }
             };
             match result {
                 Ok(()) => {

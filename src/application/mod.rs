@@ -18,6 +18,7 @@ pub struct Session {
     accepted: Position,
     history: Vec<MoveRecord>,
     inspected: Option<usize>,
+    variation: Option<Variation>,
 }
 
 impl Session {
@@ -154,10 +155,68 @@ impl Session {
         self.accepted = position;
         self.history = history;
         self.inspected = None;
+        self.variation = None;
         Ok(())
     }
 
-    /// Exports the accepted game as PGN.
+    /// Plays a move from the inspected position, starting a variation.
+    ///
+    /// The main line is preserved; the variation is a separate branch that can
+    /// be reverted. Playing from the live end of the main line extends it.
+    pub fn play_variation_move(&mut self, text: &str) -> Result<(), Error> {
+        let base = self.inspected.unwrap_or(self.history.len());
+        if base == self.history.len() {
+            // At the live end: this is a normal move.
+            return self
+                .play_coordinate_move(text)
+                .or_else(|_| self.play_san_move(text));
+        }
+
+        let from = self
+            .position_at(base)
+            .cloned()
+            .ok_or_else(|| Error::InvalidInput("no position to branch from".into()))?;
+        let next = from.play_uci(text).or_else(|_| from.play_san(text))?;
+        let san = from.san_for(text).unwrap_or_else(|| text.to_owned());
+
+        self.variation = Some(Variation {
+            base,
+            moves: vec![MoveRecord {
+                san,
+                uci: text.to_owned(),
+                position: next,
+            }],
+        });
+        Ok(())
+    }
+
+    /// Whether a variation is currently active.
+    pub fn has_variation(&self) -> bool {
+        self.variation.is_some()
+    }
+
+    /// Discards the active variation and returns to the main line.
+    pub fn revert_variation(&mut self) -> Result<(), Error> {
+        if self.variation.take().is_none() {
+            return Err(Error::InvalidInput("no variation to revert".into()));
+        }
+        Ok(())
+    }
+
+    /// The variation's moves, when one is active.
+    pub fn variation_moves(&self) -> &[MoveRecord] {
+        self.variation
+            .as_ref()
+            .map(|variation| variation.moves.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// The ply the active variation branches from.
+    pub fn variation_base(&self) -> Option<usize> {
+        self.variation.as_ref().map(|variation| variation.base)
+    }
+
+    /// Replaces the session with an imported game.
     pub fn to_game(&self) -> crate::adapters::pgn::Game {
         let mut tags = vec![
             ("Event".to_owned(), "rs-board".to_owned()),
@@ -177,4 +236,11 @@ impl Session {
             result: Some("*".to_owned()),
         }
     }
+}
+
+/// A branch played from an earlier ply, kept separate from the main line.
+#[derive(Clone, Debug)]
+struct Variation {
+    base: usize,
+    moves: Vec<MoveRecord>,
 }
