@@ -168,66 +168,16 @@ fn build_ui(app: &Application) {
         });
     }
 
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        let board_for_click = board.clone();
-        let ask_engine = ask_engine.clone();
-        let selected: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
-        let click = gtk::GestureClick::new();
-        click.connect_pressed(move |_, _, x, y| {
-            let width = board_for_click.width() as f64;
-            let height = board_for_click.height() as f64;
-            let size = width.min(height);
-            if size <= 0.0 {
-                return;
-            }
-            let cell = size / 8.0;
-            let file = (x / cell).floor() as i64;
-            let rank = (y / cell).floor() as i64;
-            if !(0..8).contains(&file) || !(0..8).contains(&rank) {
-                return;
-            }
-            let index = (rank * 8 + file) as usize;
-            let from = {
-                let mut selected = selected.borrow_mut();
-                match *selected {
-                    None => {
-                        *selected = Some(index);
-                        return;
-                    }
-                    Some(from) => {
-                        *selected = None;
-                        from
-                    }
-                }
-            };
-            let text = square_name(from) + &square_name(index);
-            let result = {
-                let mut session = session.borrow_mut();
-                session
-                    .play_coordinate_move(&text)
-                    .or_else(|_| session.play_san_move(&text))
-            };
-            match result {
-                Ok(()) => {
-                    refresh();
-                    ask_engine();
-                }
-                Err(error) => status.set_text(&format!("{error}")),
-            }
-        });
-        board.add_controller(click);
-    }
+    // Shared selection state: the click handler sets it, the draw func reads it.
+    let selected: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
 
     {
         let session = session.clone();
-        let refresh = refresh.clone();
+        let selected = selected.clone();
         board.set_draw_func(move |_, cr, width, height| {
-            draw_board(cr, width, height, &session.borrow());
+            let selected = *selected.borrow();
+            draw_board(cr, width, height, &session.borrow(), selected);
         });
-        let _ = &refresh;
     }
 
     let nav = gtk::Box::new(Orientation::Horizontal, 4);
@@ -324,6 +274,79 @@ fn build_ui(app: &Application) {
         .child(&content)
         .build();
 
+    // The click handler needs the window for the promotion dialog, so it is
+    // wired after the window exists.
+    {
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let status = status.clone();
+        let board_for_click = board.clone();
+        let ask_engine = ask_engine.clone();
+        let window_for_click = window.clone();
+        let selected = selected.clone();
+        let click = gtk::GestureClick::new();
+        click.connect_pressed(move |_, _, x, y| {
+            let width = board_for_click.width() as f64;
+            let height = board_for_click.height() as f64;
+            let size = width.min(height);
+            if size <= 0.0 {
+                return;
+            }
+            let cell = size / 8.0;
+            let file = (x / cell).floor() as i64;
+            let rank = (y / cell).floor() as i64;
+            if !(0..8).contains(&file) || !(0..8).contains(&rank) {
+                return;
+            }
+            let index = (rank * 8 + file) as usize;
+            let from = {
+                let mut selected = selected.borrow_mut();
+                match *selected {
+                    None => {
+                        *selected = Some(index);
+                        drop(selected);
+                        board_for_click.queue_draw();
+                        return;
+                    }
+                    Some(from) => {
+                        *selected = None;
+                        from
+                    }
+                }
+            };
+
+            // A promotion needs a piece choice before the move is played.
+            let promotion = session
+                .borrow()
+                .accepted_position()
+                .is_promotion(from, index);
+            let suffix = if promotion {
+                match ask_promotion(&window_for_click) {
+                    Some(piece) => piece,
+                    None => return,
+                }
+            } else {
+                ""
+            };
+
+            let text = square_name(from) + &square_name(index) + suffix;
+            let result = {
+                let mut session = session.borrow_mut();
+                session
+                    .play_coordinate_move(&text)
+                    .or_else(|_| session.play_san_move(&text))
+            };
+            match result {
+                Ok(()) => {
+                    refresh();
+                    ask_engine();
+                }
+                Err(error) => status.set_text(&format!("{error}")),
+            }
+        });
+        board.add_controller(click);
+    }
+
     {
         let session = session.clone();
         let refresh = refresh.clone();
@@ -417,10 +440,72 @@ fn square_name(index: usize) -> String {
     format!("{file}{rank}")
 }
 
-fn draw_board(cr: &gtk::cairo::Context, width: i32, height: i32, session: &Session) {
+/// Asks which piece a pawn promotes to. Returns the UCI suffix, or `None`
+/// when the dialog is dismissed.
+fn ask_promotion(parent: &ApplicationWindow) -> Option<&'static str> {
+    let window = gtk::Window::builder()
+        .title("Promote to")
+        .transient_for(parent)
+        .modal(true)
+        .resizable(false)
+        .build();
+
+    let row = gtk::Box::new(Orientation::Horizontal, 6);
+    row.set_margin_top(12);
+    row.set_margin_bottom(12);
+    row.set_margin_start(12);
+    row.set_margin_end(12);
+
+    let chosen: Rc<RefCell<Option<&'static str>>> = Rc::new(RefCell::new(None));
+    let loop_ = gtk::glib::MainLoop::new(None, false);
+
+    for (label, suffix) in [
+        ("Queen", "q"),
+        ("Rook", "r"),
+        ("Bishop", "b"),
+        ("Knight", "n"),
+    ] {
+        let button = gtk::Button::with_label(label);
+        let chosen = chosen.clone();
+        let loop_ = loop_.clone();
+        let window = window.clone();
+        button.connect_clicked(move |_| {
+            *chosen.borrow_mut() = Some(suffix);
+            window.close();
+            loop_.quit();
+        });
+        row.append(&button);
+    }
+
+    let cancel = gtk::Button::with_label("Cancel");
+    {
+        let loop_ = loop_.clone();
+        let window = window.clone();
+        cancel.connect_clicked(move |_| {
+            window.close();
+            loop_.quit();
+        });
+    }
+    row.append(&cancel);
+
+    window.set_child(Some(&row));
+    window.present();
+    loop_.run();
+
+    *chosen.borrow()
+}
+
+fn draw_board(
+    cr: &gtk::cairo::Context,
+    width: i32,
+    height: i32,
+    session: &Session,
+    selected: Option<usize>,
+) {
     let size = width.min(height) as f64;
     let cell = size / 8.0;
-    let squares = session.inspected_position().squares();
+    let position = session.inspected_position();
+    let squares = position.squares();
 
     for rank in 0..8 {
         for file in 0..8 {
@@ -432,6 +517,29 @@ fn draw_board(cr: &gtk::cairo::Context, width: i32, height: i32, session: &Sessi
             };
             cr.set_source_rgb(r, g, b);
             cr.rectangle(file as f64 * cell, rank as f64 * cell, cell, cell);
+            let _ = cr.fill();
+        }
+    }
+
+    // Highlight the selected square and its legal destinations.
+    if let Some(from) = selected {
+        let file = (from % 8) as f64;
+        let rank = (from / 8) as f64;
+        cr.set_source_rgba(0.2, 0.45, 0.9, 0.45);
+        cr.rectangle(file * cell, rank * cell, cell, cell);
+        let _ = cr.fill();
+
+        for target in position.legal_targets(from) {
+            let file = (target % 8) as f64;
+            let rank = (target / 8) as f64;
+            cr.set_source_rgba(0.15, 0.35, 0.75, 0.55);
+            cr.arc(
+                file * cell + cell / 2.0,
+                rank * cell + cell / 2.0,
+                cell * 0.16,
+                0.0,
+                std::f64::consts::TAU,
+            );
             let _ = cr.fill();
         }
     }

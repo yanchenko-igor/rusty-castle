@@ -66,6 +66,8 @@ impl Position {
     }
 
     /// Piece placement as 64 entries, rank 8 first, file a first.
+    ///
+    /// Index 0 is a8, index 63 is h1 — the order the board is drawn in.
     pub fn squares(&self) -> Vec<Option<(char, bool)>> {
         let board = self.chess.board();
         let mut out = Vec::with_capacity(64);
@@ -87,4 +89,64 @@ impl Position {
         }
         out
     }
+
+    /// Whether the piece on `from` may move to `to` at all.
+    pub fn is_legal_move(&self, from: usize, to: usize) -> bool {
+        let (Some(from), Some(to)) = (square(from), square(to)) else {
+            return false;
+        };
+        self.chess
+            .legal_moves()
+            .iter()
+            .any(|mv| mv.from() == Some(from) && mv.to() == to)
+    }
+
+    /// Whether moving `from` to `to` is a pawn promotion.
+    pub fn is_promotion(&self, from: usize, to: usize) -> bool {
+        let (Some(from), Some(to)) = (square(from), square(to)) else {
+            return false;
+        };
+        self.chess.legal_moves().iter().any(|mv| {
+            mv.from() == Some(from)
+                && mv.to() == to
+                && matches!(
+                    mv,
+                    shakmaty::Move::Normal {
+                        promotion: Some(_),
+                        ..
+                    }
+                )
+        })
+    }
+
+    /// Legal destination squares for the piece on `from`.
+    pub fn legal_targets(&self, from: usize) -> Vec<usize> {
+        let Some(from) = square(from) else {
+            return Vec::new();
+        };
+        self.chess
+            .legal_moves()
+            .iter()
+            .filter(|mv| mv.from() == Some(from))
+            .filter_map(|mv| index_of(mv.to()))
+            .collect()
+    }
+}
+
+/// Converts a board index (0 = a8, 63 = h1) to a shakmaty square.
+fn square(index: usize) -> Option<shakmaty::Square> {
+    if index >= 64 {
+        return None;
+    }
+    let rank = 7 - (index / 8);
+    let file = index % 8;
+    Some(shakmaty::Square::new((rank * 8 + file) as u32))
+}
+
+/// Converts a shakmaty square to a board index (0 = a8, 63 = h1).
+fn index_of(square: shakmaty::Square) -> Option<usize> {
+    let raw = usize::from(square);
+    let rank = raw / 8;
+    let file = raw % 8;
+    Some((7 - rank) * 8 + file)
 }
