@@ -92,6 +92,11 @@ impl Engine {
         self.events.try_recv().ok()
     }
 
+    /// Whether the engine process is still running.
+    pub fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// Blocks until the next event or the engine closes its output.
     pub fn recv(&self) -> Option<EngineEvent> {
         self.events.recv().ok()

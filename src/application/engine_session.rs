@@ -50,6 +50,10 @@ impl EngineSession {
         while let Some(event) = self.engine.try_recv() {
             match event {
                 EngineEvent::Line(line) => {
+                    // CECP reports rejected moves explicitly.
+                    if let Some(rejected) = parse_rejection(&line, self.protocol) {
+                        return Some(Err(Error::IllegalMove(rejected)));
+                    }
                     if let Some(mv) = parse_bestmove(&line, self.protocol) {
                         return Some(Ok(mv));
                     }
@@ -61,6 +65,11 @@ impl EngineSession {
             }
         }
         None
+    }
+
+    /// Whether the engine process is still alive.
+    pub fn is_active(&mut self) -> bool {
+        self.engine.is_alive()
     }
 
     pub fn engine_plays_black(&self) -> bool {
@@ -82,4 +91,14 @@ fn parse_bestmove(line: &str, protocol: Protocol) -> Option<String> {
             .map(|rest| rest.split_whitespace().next().unwrap_or("").to_owned()),
     }
     .filter(|mv| !mv.is_empty() && mv != "(none)")
+}
+
+/// CECP reports a rejected move as `Illegal move: e2e4`.
+fn parse_rejection(line: &str, protocol: Protocol) -> Option<String> {
+    if protocol != Protocol::Cecp {
+        return None;
+    }
+    line.strip_prefix("Illegal move:")
+        .map(|rest| rest.trim().to_owned())
+        .filter(|mv| !mv.is_empty())
 }

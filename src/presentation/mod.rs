@@ -111,15 +111,21 @@ fn build_ui(app: &Application) {
                 };
                 match result {
                     Some(Ok(mv)) => {
+                        // The engine's move is applied only if it is legal.
+                        // A rejected move leaves the accepted game untouched.
                         let applied = session.borrow_mut().play_coordinate_move(&mv);
                         match applied {
                             Ok(()) => refresh(),
-                            Err(error) => status.set_text(&format!("engine move {mv}: {error}")),
+                            Err(error) => {
+                                status.set_text(&format!("engine move {mv} rejected: {error}"))
+                            }
                         }
                         gtk::glib::ControlFlow::Break
                     }
                     Some(Err(error)) => {
-                        status.set_text(&format!("engine: {error}"));
+                        // A failed or rejecting engine is no longer active.
+                        engine_slot.borrow_mut().take();
+                        status.set_text(&format!("engine stopped: {error}"));
                         gtk::glib::ControlFlow::Break
                     }
                     None => gtk::glib::ControlFlow::Continue,
