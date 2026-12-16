@@ -758,6 +758,16 @@ fn rebuild_move_list(moves: &ListBox, history: &[String], inspected: Option<usiz
 
 /// Board clicks: select, move, or edit.
 fn wire_board(app: &Rc<App>) {
+    // The board draws from session state on every redraw.
+    {
+        let session = app.session.clone();
+        let selected = app.selected.clone();
+        app.board.set_draw_func(move |_, cr, width, height| {
+            let selected = *selected.borrow();
+            board::draw_board(cr, width, height, &session.borrow(), selected);
+        });
+    }
+
     let click = gtk::GestureClick::new();
     let handler = app.clone();
     click.connect_pressed(move |_, _, x, y| {
