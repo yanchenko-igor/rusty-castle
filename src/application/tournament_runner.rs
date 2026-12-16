@@ -157,9 +157,9 @@ impl InteractiveGame {
             )));
         }
         if self.moves >= self.settings.max_moves {
-            // The cap is a safety net, not a chess result. Report it as a
-            // draw so the tournament can continue, but the UI says why.
-            return Ok(Some(GameResult::Draw));
+            // The cap is a safety net, not a chess result. Adjudicate by
+            // material so a winning position is not recorded as a draw.
+            return Ok(Some(self.adjudicate()));
         }
         if self.awaiting_human() {
             return Ok(None);
@@ -209,6 +209,33 @@ impl InteractiveGame {
             } else {
                 GameResult::WhiteWin
             })),
+        }
+    }
+
+    /// Decides a game that reached the move cap.
+    ///
+    /// Material decides: a clear advantage wins, otherwise the game is drawn.
+    /// This is an adjudication, not a chess result, and the UI says so.
+    fn adjudicate(&self) -> GameResult {
+        let squares = self.position.squares();
+        let mut balance: i32 = 0;
+        for piece in squares.iter().flatten() {
+            let value = match piece.0 {
+                'p' => 1,
+                'n' | 'b' => 3,
+                'r' => 5,
+                'q' => 9,
+                _ => 0,
+            };
+            balance += if piece.1 { value } else { -value };
+        }
+        // A rook or more is a decisive advantage for adjudication purposes.
+        if balance >= 5 {
+            GameResult::WhiteWin
+        } else if balance <= -5 {
+            GameResult::BlackWin
+        } else {
+            GameResult::Draw
         }
     }
 
