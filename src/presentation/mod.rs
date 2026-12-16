@@ -1333,6 +1333,8 @@ fn advance_run(
                     rebuild_move_list(&moves, &history, None);
                     updating.set(false);
                     board.queue_draw();
+                    // Show progress so a stalled game is visible immediately.
+                    status.set_text(&format!("playing — {} move(s)", history.len()));
                 }
                 Ok(Streamed::Done(current, outcome)) => {
                     let current = *current;
@@ -1364,8 +1366,15 @@ fn advance_run(
                             run_button.set_sensitive(true);
                         }
                         Err(error) => {
+                            let command = current
+                                .tournament()
+                                .participants
+                                .first()
+                                .cloned()
+                                .unwrap_or_default();
                             status.set_text(&format!(
-                                "game stopped: {error} — check the engine command"
+                                "game stopped after {} move(s): {error} (engine: {command})",
+                                current.history().len()
                             ));
                             run_button.set_sensitive(true);
                         }
