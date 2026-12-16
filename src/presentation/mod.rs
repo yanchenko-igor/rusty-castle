@@ -56,6 +56,8 @@ struct App {
     ///
     /// Every screen that needs an engine reads this; none of them configure it.
     engine_command: Rc<RefCell<String>>,
+    /// The tournament Run button, re-enabled when a game ends.
+    run_button: gtk::Button,
     window: ApplicationWindow,
 }
 
@@ -95,7 +97,15 @@ impl App {
                     sync_run(&self.run, &self.session);
                     self.refresh();
                     self.status.set_text("your move played — engine thinking");
-                    advance_run(&self.run, &self.session, &self.board, &self.status);
+                    advance_run(
+                        &self.run,
+                        &self.session,
+                        &self.board,
+                        &self.moves,
+                        &self.updating,
+                        &self.status,
+                        &self.run_button,
+                    );
                 }
                 Err(error) => self.status.set_text(&format!("{error}")),
             }
@@ -200,6 +210,8 @@ fn build_ui(app: &Application) {
         .build();
 
     let edit = gtk::ToggleButton::with_label("Edit");
+    let run_button = gtk::Button::with_label("Run");
+    run_button.set_sensitive(false);
 
     let app_state = Rc::new(App {
         session,
@@ -213,6 +225,7 @@ fn build_ui(app: &Application) {
         selected: Rc::new(RefCell::new(None)),
         edit,
         engine_command: Rc::new(RefCell::new(String::new())),
+        run_button: run_button.clone(),
         window: window.clone(),
     });
 
@@ -470,8 +483,7 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
 
     let tournament_row = gtk::Box::new(Orientation::Horizontal, 6);
     let tournament_button = gtk::Button::with_label("Create");
-    let run_button = gtk::Button::with_label("Run");
-    run_button.set_sensitive(false);
+    let run_button = app.run_button.clone();
     let cancel_button = gtk::Button::with_label("Cancel");
     tournament_row.append(&tournament_button);
     tournament_row.append(&run_button);
@@ -1139,7 +1151,15 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
 
             app.status.set_text(&format!("playing {name}"));
             run_button.set_sensitive(false);
-            advance_run(&app.run, &app.session, &app.board, &app.status);
+            advance_run(
+                &app.run,
+                &app.session,
+                &app.board,
+                &app.moves,
+                &app.updating,
+                &app.status,
+                &run_button,
+            );
         });
     }
 }
@@ -1201,7 +1221,15 @@ fn wire_files(app: &Rc<App>, open: &gtk::Button, save: &gtk::Button) {
 }
 
 /// Plays engine moves until a human must move or the game ends.
-fn advance_run(run: &RunSlot, session: &Shared, board: &DrawingArea, status: &gtk::Label) {
+fn advance_run(
+    run: &RunSlot,
+    session: &Shared,
+    board: &DrawingArea,
+    moves: &ListBox,
+    updating: &Rc<std::cell::Cell<bool>>,
+    status: &gtk::Label,
+    run_button: &gtk::Button,
+) {
     let taken = run.borrow_mut().take();
     let Some(mut current) = taken else {
         return;
@@ -1246,7 +1274,10 @@ fn advance_run(run: &RunSlot, session: &Shared, board: &DrawingArea, status: &gt
     let run = run.clone();
     let session = session.clone();
     let board = board.clone();
+    let moves = moves.clone();
+    let updating = updating.clone();
     let status = status.clone();
+    let run_button = run_button.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         loop {
             match receiver.try_recv() {
@@ -1256,20 +1287,48 @@ fn advance_run(run: &RunSlot, session: &Shared, board: &DrawingArea, status: &gt
                         session.show_external_position(position.clone());
                         session.replace_external_history(&history, position);
                     }
+                    // The move list is a widget, so it must be rebuilt here;
+                    // redrawing the board alone leaves it empty.
+                    updating.set(true);
+                    rebuild_move_list(&moves, &history, None);
+                    updating.set(false);
                     board.queue_draw();
                 }
                 Ok(Streamed::Done(current, outcome)) => {
                     let current = *current;
+                    let remaining = current
+                        .tournament()
+                        .schedule()
+                        .iter()
+                        .filter(|pairing| !current.progress().is_completed(pairing))
+                        .count();
                     match outcome {
                         Ok(crate::application::tournament_run::Outcome::Finished(result)) => {
-                            status.set_text(&format!("game over: {result:?}"));
+                            if remaining == 0 {
+                                status.set_text(&format!(
+                                    "game over: {result:?} — tournament complete"
+                                ));
+                                run_button.set_sensitive(false);
+                            } else {
+                                status.set_text(&format!(
+                                    "game over: {result:?} — {remaining} game(s) remaining, press Run"
+                                ));
+                                run_button.set_sensitive(true);
+                            }
                         }
                         Ok(crate::application::tournament_run::Outcome::AwaitingHuman) => {
                             status.set_text("your move");
+                            run_button.set_sensitive(true);
                         }
-                        Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {}
-                        Err(error) => status
-                            .set_text(&format!("game stopped: {error} — check the engine command")),
+                        Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {
+                            run_button.set_sensitive(true);
+                        }
+                        Err(error) => {
+                            status.set_text(&format!(
+                                "game stopped: {error} — check the engine command"
+                            ));
+                            run_button.set_sensitive(true);
+                        }
                     }
                     *run.borrow_mut() = Some(current);
                     return gtk::glib::ControlFlow::Break;
