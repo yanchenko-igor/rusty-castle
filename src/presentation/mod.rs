@@ -13,21 +13,11 @@ use gtk::{Application, ApplicationWindow, DrawingArea, ListBox, Orientation, Scr
 use crate::adapters::engines::Protocol;
 use crate::application::Session;
 use crate::application::engine_session::EngineSession;
-use crate::domain::Position;
 
 const APP_ID: &str = "local.forgejo.igor.RsBoard";
 
 type Shared = Rc<RefCell<Session>>;
 type EngineSlot = Rc<RefCell<Option<EngineSession>>>;
-
-/// Messages streamed from a tournament game worker.
-enum Streamed {
-    Position(Position),
-    Finished(
-        crate::application::tournament::Pairing,
-        Result<crate::application::tournament::GameResult, crate::Error>,
-    ),
-}
 
 pub fn run() -> gtk::glib::ExitCode {
     // A unique application id lets GTK route a second launch to the running
@@ -149,8 +139,8 @@ fn build_ui(app: &Application) {
         })
     };
 
-    // Interactive tournament game: set when a human is playing a round.
-    let interactive: Rc<RefCell<Option<crate::application::tournament_runner::InteractiveGame>>> =
+    // The running tournament, if any. It owns the game, progress, and engines.
+    let run: Rc<RefCell<Option<crate::application::tournament_run::TournamentRun>>> =
         Rc::new(RefCell::new(None));
 
     {
@@ -158,30 +148,25 @@ fn build_ui(app: &Application) {
         let refresh = refresh.clone();
         let status = status.clone();
         let ask_engine = ask_engine.clone();
-        let interactive = interactive.clone();
+        let run = run.clone();
         entry.connect_activate(move |entry| {
             let text = entry.text().to_string();
 
             // A human tournament move goes to the tournament game, not the
             // session's own game.
-            if interactive.borrow().is_some() {
+            if run.borrow().is_some() {
                 let result = {
-                    let mut game = interactive.borrow_mut();
-                    let game = game.as_mut().expect("checked");
-                    game.play_human_move(&text)
+                    let mut slot = run.borrow_mut();
+                    let run = slot.as_mut().expect("checked");
+                    run.play_human_move(&text)
                 };
                 match result {
                     Ok(()) => {
                         entry.set_text("");
-                        let (position, history) = {
-                            let game = interactive.borrow();
-                            let game = game.as_ref().expect("game");
-                            (game.position().clone(), game.history().to_vec())
-                        };
-                        sync_external_game(&session, position, &history);
+                        sync_run(&run, &session);
                         refresh();
                         status.set_text("your move played — engine thinking");
-                        play_engine_reply(&interactive, &session, &refresh, &status);
+                        advance_run(&run, &session, &refresh, &status);
                     }
                     Err(error) => status.set_text(&format!("{error}")),
                 }
@@ -295,18 +280,10 @@ fn build_ui(app: &Application) {
         let refresh = refresh.clone();
         let status = status.clone();
         let variant_dropdown = variant_dropdown.clone();
-        let interactive = interactive.clone();
+        let run = run.clone();
         restart_button.connect_clicked(move |_| {
-            // Leaving a tournament game: drop it and return to a normal game.
-            // Restarting into the tournament's start position would strand the
-            // board on a game that no longer exists.
-            let was_tournament = match interactive.borrow_mut().take() {
-                Some(mut game) => {
-                    game.shutdown();
-                    true
-                }
-                None => false,
-            };
+            // Leaving a tournament: cancel it and return to a normal game.
+            let was_tournament = run.borrow_mut().take().is_some();
             if was_tournament {
                 session.borrow_mut().new_game();
                 status.set_text("left the tournament — new game");
@@ -326,12 +303,10 @@ fn build_ui(app: &Application) {
         let refresh = refresh.clone();
         let status = status.clone();
         let variant_dropdown = variant_dropdown.clone();
-        let interactive = interactive.clone();
+        let run = run.clone();
         new_button.connect_clicked(move |_| {
-            // Leaving a tournament game: drop it so normal play resumes.
-            if let Some(mut game) = interactive.borrow_mut().take() {
-                game.shutdown();
-            }
+            // Leaving a tournament: cancel it so normal play resumes.
+            run.borrow_mut().take();
             session.borrow_mut().new_game();
             sync_variant_dropdown(&variant_dropdown, &session.borrow());
             refresh();
@@ -416,10 +391,6 @@ fn build_ui(app: &Application) {
     games_dropdown.set_sensitive(false);
 
     // Tournament panel: create a round-robin from comma-separated names.
-    let active_tournament: Rc<RefCell<Option<crate::application::tournament::Tournament>>> =
-        Rc::new(RefCell::new(None));
-    let tournament_progress: Rc<RefCell<crate::application::tournament::Progress>> =
-        Rc::new(RefCell::new(crate::application::tournament::Progress::new()));
     let tournament_bar = gtk::Box::new(Orientation::Horizontal, 4);
     let tournament_entry = gtk::Entry::builder()
         .placeholder_text("Players: A, B, C")
@@ -510,13 +481,12 @@ fn build_ui(app: &Application) {
     let collection: Rc<RefCell<Option<crate::application::collection::Collection>>> =
         Rc::new(RefCell::new(None));
 
-    // Creating a tournament schedules it and shows the standings table.
+    // Creating a tournament schedules it and shows the pairings.
     {
         let tournament_entry = tournament_entry.clone();
         let tournament_label = tournament_label.clone();
         let status = status.clone();
-        let active_tournament = active_tournament.clone();
-        let tournament_progress = tournament_progress.clone();
+        let run = run.clone();
         let run_tournament_button = run_tournament_button.clone();
         tournament_button.connect_clicked(move |_| {
             let text = tournament_entry.text().to_string();
@@ -549,18 +519,17 @@ fn build_ui(app: &Application) {
             }
             tournament_label.set_text(&lines.join("\n"));
             status.set_text("tournament created — press Run to play the first game");
-            *active_tournament.borrow_mut() = Some(tournament);
-            // A new tournament starts with no results.
-            *tournament_progress.borrow_mut() = crate::application::tournament::Progress::new();
+            *run.borrow_mut() = Some(crate::application::tournament_run::TournamentRun::new(
+                tournament,
+                crate::application::tournament_runner::GameSettings::default(),
+            ));
             run_tournament_button.set_sensitive(true);
         });
     }
 
     // Cancelling a tournament returns to normal play.
     {
-        let interactive = interactive.clone();
-        let active_tournament = active_tournament.clone();
-        let tournament_progress = tournament_progress.clone();
+        let run = run.clone();
         let tournament_label = tournament_label.clone();
         let status = status.clone();
         let session = session.clone();
@@ -568,16 +537,11 @@ fn build_ui(app: &Application) {
         let variant_dropdown = variant_dropdown.clone();
         let run_tournament_button = run_tournament_button.clone();
         cancel_tournament_button.connect_clicked(move |_| {
-            // Stop any game in progress and release its engines.
-            if let Some(mut game) = interactive.borrow_mut().take() {
-                game.shutdown();
-            }
-            *active_tournament.borrow_mut() = None;
-            *tournament_progress.borrow_mut() = crate::application::tournament::Progress::new();
+            // One call stops the game, releases engines, and clears state.
+            run.borrow_mut().take();
             tournament_label.set_text("");
             run_tournament_button.set_sensitive(false);
 
-            // Return the board to a normal game.
             session.borrow_mut().new_game();
             sync_variant_dropdown(&variant_dropdown, &session.borrow());
             refresh();
@@ -586,197 +550,64 @@ fn build_ui(app: &Application) {
     }
 
     // Running the tournament plays the next unplayed game, one at a time.
-    //
-    // Progress is kept between clicks, so each press advances the tournament
-    // by one game instead of restarting it.
     {
-        let active_tournament = active_tournament.clone();
-        let tournament_progress = tournament_progress.clone();
-        let tournament_label = tournament_label.clone();
+        let run = run.clone();
         let status = status.clone();
         let engine_entry = engine_entry.clone();
         let run_button = run_tournament_button.clone();
         let run_button_for_handler = run_button.clone();
         let session_for_run = session.clone();
         let refresh_for_run = refresh.clone();
-        let interactive = interactive.clone();
         let human_toggle = human_toggle.clone();
         run_button.connect_clicked(move |_| {
             let run_button = run_button_for_handler.clone();
-            let Some(tournament) = active_tournament.borrow().clone() else {
-                status.set_text("create a tournament first");
-                return;
-            };
             let engine = engine_entry.text().to_string();
             if engine.trim().is_empty() {
                 status.set_text("enter an engine command first");
                 return;
             }
 
-            let schedule = tournament.schedule();
-            let next = {
-                let progress = tournament_progress.borrow();
-                schedule
-                    .iter()
-                    .find(|pairing| !progress.is_completed(pairing))
-                    .cloned()
+            // Start the next game, if there is one.
+            let started = {
+                let mut slot = run.borrow_mut();
+                let Some(run) = slot.as_mut() else {
+                    status.set_text("create a tournament first");
+                    return;
+                };
+                run.start_next(human_toggle.is_active())
             };
-            let Some(pairing) = next else {
-                status.set_text("tournament complete");
-                run_button.set_sensitive(false);
-                return;
+            let position = match started {
+                Ok(Some(position)) => position,
+                Ok(None) => {
+                    status.set_text("tournament complete");
+                    run_button.set_sensitive(false);
+                    return;
+                }
+                Err(error) => {
+                    status.set_text(&format!("{error}"));
+                    return;
+                }
             };
 
-            // Each round starts from a different opening, so a deterministic
-            // engine does not replay the same game every time. The index mixes
-            // the game number with the pairing, so two tournaments do not
-            // produce identical games in the same order.
-            let game_index = tournament_progress.borrow().completed().len();
-            let pairing_seed = pairing
-                .white
-                .bytes()
-                .chain(pairing.black.bytes())
-                .fold(0usize, |acc, byte| {
-                    acc.wrapping_mul(31).wrapping_add(byte as usize)
-                });
-            let opening =
-                crate::application::tournament_runner::opening_for(game_index + pairing_seed);
+            session_for_run.borrow_mut().start_external_game(position);
+            refresh_for_run();
 
-            // Human participation: the human takes white, the engine black.
+            let pairing = run
+                .borrow()
+                .as_ref()
+                .and_then(|run| run.current_pairing().cloned());
+            let label = pairing
+                .map(|pairing| format!("{} - {}", pairing.white, pairing.black))
+                .unwrap_or_default();
+
             if human_toggle.is_active() {
-                let settings = crate::application::tournament_runner::GameSettings {
-                    white: engine.clone(),
-                    black: engine.clone(),
-                    protocol: Protocol::Uci,
-                    depth: 4,
-                    max_moves: 300,
-                    // No opening for a human game: the human must make the
-                    // first move, not watch the engine play it.
-                    opening: Vec::new(),
-                };
-                let game = match crate::application::tournament_runner::InteractiveGame::new(
-                    settings,
-                    crate::application::tournament_runner::Player::Human,
-                    crate::application::tournament_runner::Player::Engine(engine),
-                ) {
-                    Ok(game) => game,
-                    Err(error) => {
-                        status.set_text(&format!("{error}"));
-                        return;
-                    }
-                };
-                let position = game.position().clone();
-                session_for_run.borrow_mut().start_external_game(position);
-                refresh_for_run();
-                *interactive.borrow_mut() = Some(game);
-                status.set_text(&format!("your game vs {} — make your move", pairing.black));
+                status.set_text(&format!("your game vs {label} — make your move"));
                 return;
             }
 
-            let settings = crate::application::tournament_runner::GameSettings {
-                white: engine.clone(),
-                black: engine,
-                protocol: Protocol::Uci,
-                depth: 4,
-                max_moves: 300,
-                opening,
-            };
-
-            // Play one game on a worker thread so the window stays responsive.
-            // Each position is streamed back so the board shows the game live.
-            let (sender, receiver) = std::sync::mpsc::channel();
-            let pairing_for_worker = pairing.clone();
-            std::thread::spawn(move || {
-                let result =
-                    crate::application::tournament_runner::play_game_with(&settings, |position| {
-                        let _ = sender.send(Streamed::Position(position.clone()));
-                    });
-                let _ = sender.send(Streamed::Finished(pairing_for_worker, result));
-            });
-
-            let tournament_label = tournament_label.clone();
-            let status_for_timer = status.clone();
-            let run_button_for_timer = run_button.clone();
-            let tournament_progress = tournament_progress.clone();
-            let tournament_for_timer = tournament.clone();
-            let session_for_timer = session_for_run.clone();
-            let refresh_for_timer = refresh_for_run.clone();
-            gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-                // Show every position the game reached.
-                loop {
-                    match receiver.try_recv() {
-                        Ok(Streamed::Position(position)) => {
-                            session_for_timer
-                                .borrow_mut()
-                                .show_external_position(position);
-                            refresh_for_timer();
-                        }
-                        Ok(Streamed::Finished(pairing, result)) => {
-                            let mut progress = tournament_progress.borrow_mut();
-                            let line = match result {
-                                Ok(game_result) => {
-                                    let _ = progress.record(pairing.clone(), game_result);
-                                    format!(
-                                        "{} - {}: {}",
-                                        pairing.white,
-                                        pairing.black,
-                                        describe_result(game_result)
-                                    )
-                                }
-                                Err(error) => format!(
-                                    "{} - {}: failed ({error})",
-                                    pairing.white, pairing.black
-                                ),
-                            };
-
-                            let schedule = tournament_for_timer.schedule();
-                            let remaining = schedule
-                                .iter()
-                                .filter(|pairing| !progress.is_completed(pairing))
-                                .count();
-                            let standings = progress.standings(&tournament_for_timer.participants);
-
-                            let mut lines = vec![line];
-                            lines.push(String::new());
-                            lines.push("Standings:".to_owned());
-                            for standing in &standings {
-                                lines.push(format!(
-                                    "  {}  {:.1}  ({}+{}={})",
-                                    standing.participant,
-                                    standing.points,
-                                    standing.wins,
-                                    standing.draws,
-                                    standing.losses
-                                ));
-                            }
-                            lines.push(String::new());
-                            if remaining == 0 {
-                                lines.push("Tournament complete.".to_owned());
-                                run_button_for_timer.set_sensitive(false);
-                                status_for_timer.set_text("tournament complete");
-                            } else {
-                                lines.push(format!(
-                                    "{remaining} game(s) remaining. Press Run for the next."
-                                ));
-                                run_button_for_timer.set_sensitive(true);
-                                status_for_timer.set_text("game finished");
-                            }
-                            tournament_label.set_text(&lines.join("\n"));
-                            return gtk::glib::ControlFlow::Break;
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => {
-                            return gtk::glib::ControlFlow::Continue;
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                            run_button_for_timer.set_sensitive(true);
-                            status_for_timer.set_text("game ended unexpectedly");
-                            return gtk::glib::ControlFlow::Break;
-                        }
-                    }
-                }
-            });
+            status.set_text(&format!("playing {label}"));
             run_button.set_sensitive(false);
-            status.set_text(&format!("playing {} - {}", pairing.white, pairing.black));
+            advance_run(&run, &session_for_run, &refresh_for_run, &status);
         });
     }
 
@@ -834,7 +665,7 @@ fn build_ui(app: &Application) {
         let window_for_click = window.clone();
         let selected = selected.clone();
         let edit_button = edit_button.clone();
-        let interactive = interactive.clone();
+        let run = run.clone();
         let click = gtk::GestureClick::new();
         click.connect_pressed(move |_, _, x, y| {
             let width = board_for_click.width() as f64;
@@ -893,23 +724,18 @@ fn build_ui(app: &Application) {
             let text = square_name(from) + &square_name(index) + suffix;
 
             // A human tournament move goes to the tournament game.
-            if interactive.borrow().is_some() {
+            if run.borrow().is_some() {
                 let result = {
-                    let mut game = interactive.borrow_mut();
-                    let game = game.as_mut().expect("checked");
-                    game.play_human_move(&text)
+                    let mut slot = run.borrow_mut();
+                    let run = slot.as_mut().expect("checked");
+                    run.play_human_move(&text)
                 };
                 match result {
                     Ok(()) => {
-                        let (position, history) = {
-                            let game = interactive.borrow();
-                            let game = game.as_ref().expect("game");
-                            (game.position().clone(), game.history().to_vec())
-                        };
-                        sync_external_game(&session, position, &history);
+                        sync_run(&run, &session);
                         refresh();
                         status.set_text("your move played — engine thinking");
-                        play_engine_reply(&interactive, &session, &refresh, &status);
+                        advance_run(&run, &session, &refresh, &status);
                     }
                     Err(error) => status.set_text(&format!("{error}")),
                 }
@@ -1215,85 +1041,94 @@ fn square_name(index: usize) -> String {
     format!("{file}{rank}")
 }
 
-/// Human-readable tournament result.
-fn describe_result(result: crate::application::tournament::GameResult) -> &'static str {
-    use crate::application::tournament::GameResult;
-    match result {
-        GameResult::WhiteWin => "1-0",
-        GameResult::BlackWin => "0-1",
-        GameResult::Draw => "1/2-1/2",
-    }
-}
-
-/// Asks the engine side of an interactive game for its reply.
+/// Plays engine moves until a human must move or the game ends.
 ///
-/// Runs on a worker thread so the window stays responsive, then shows the
-/// resulting position.
-fn play_engine_reply(
-    interactive: &Rc<RefCell<Option<crate::application::tournament_runner::InteractiveGame>>>,
+/// The run is taken out of its slot while the engine works, which also acts as
+/// a lock: a second concurrent call finds nothing and returns.
+fn advance_run(
+    run: &Rc<RefCell<Option<crate::application::tournament_run::TournamentRun>>>,
     session: &Shared,
     refresh: &Rc<impl Fn() + 'static>,
     status: &gtk::Label,
 ) {
-    // The engine call blocks, so move the game into a worker and back.
-    // Taking the game also acts as a lock: a second concurrent call finds
-    // nothing and returns, so the engine never plays two moves at once.
-    let taken = interactive.borrow_mut().take();
-    let Some(mut game) = taken else {
+    let taken = run.borrow_mut().take();
+    let Some(mut current) = taken else {
         return;
     };
 
-    // If the engine is not to move, put the game back untouched.
-    if game.awaiting_human() {
-        *interactive.borrow_mut() = Some(game);
+    // Nothing to do when a human is to move.
+    if current.awaiting_human() {
+        *run.borrow_mut() = Some(current);
         return;
     }
 
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let result = game.play_engine_move();
-        let _ = sender.send((game, result));
+        // Play engine moves until the human is needed or the game ends.
+        let outcome = loop {
+            match current.play_engine_move() {
+                Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => continue,
+                Ok(outcome) => break Ok(outcome),
+                Err(error) => break Err(error),
+            }
+        };
+        let _ = sender.send((current, outcome));
     });
 
-    let interactive = interactive.clone();
+    let run = run.clone();
     let session = session.clone();
     let refresh = refresh.clone();
     let status = status.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-        let Ok((game, result)) = receiver.try_recv() else {
+        let Ok((current, outcome)) = receiver.try_recv() else {
             return gtk::glib::ControlFlow::Continue;
         };
-        let position = game.position().clone();
-        let history = game.history().to_vec();
-        sync_external_game(&session, position, &history);
+
+        sync_run_state(&session, &current);
         refresh();
-        match result {
-            Ok(Some(outcome)) => {
-                status.set_text(&format!("game over: {outcome:?}"));
-                *interactive.borrow_mut() = None;
+
+        match outcome {
+            Ok(crate::application::tournament_run::Outcome::Finished(result)) => {
+                status.set_text(&format!("game over: {result:?}"));
+                *run.borrow_mut() = Some(current);
             }
-            Ok(None) => {
-                // The engine moved; it is the human's turn again.
+            Ok(crate::application::tournament_run::Outcome::AwaitingHuman) => {
                 status.set_text("your move");
-                *interactive.borrow_mut() = Some(game);
+                *run.borrow_mut() = Some(current);
+            }
+            Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {
+                *run.borrow_mut() = Some(current);
             }
             Err(error) => {
                 status.set_text(&format!("engine: {error}"));
-                *interactive.borrow_mut() = None;
+                *run.borrow_mut() = Some(current);
             }
         }
         gtk::glib::ControlFlow::Break
     });
 }
 
-/// Mirrors an external game's position and move list into the session.
-///
-/// The move list is rebuilt from the game's own history, so the move panel
-/// always matches the board.
-fn sync_external_game(session: &Shared, position: Position, history: &[String]) {
+/// Mirrors the run's current game into the session.
+fn sync_run(
+    run: &Rc<RefCell<Option<crate::application::tournament_run::TournamentRun>>>,
+    session: &Shared,
+) {
+    let slot = run.borrow();
+    let Some(run) = slot.as_ref() else {
+        return;
+    };
+    sync_run_state(session, run);
+}
+
+/// Mirrors a run's position and move list into the session.
+fn sync_run_state(session: &Shared, run: &crate::application::tournament_run::TournamentRun) {
+    let Some(position) = run.position().cloned() else {
+        return;
+    };
+    let history = run.history().to_vec();
     let mut session = session.borrow_mut();
     session.show_external_position(position.clone());
-    session.replace_external_history(history, position);
+    session.replace_external_history(&history, position);
 }
 
 /// Points the variant dropdown at the session's actual variant.
