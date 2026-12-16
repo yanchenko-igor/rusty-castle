@@ -7,6 +7,7 @@ pub mod collection;
 pub mod engine_change;
 pub mod engine_session;
 pub mod tournament;
+pub mod tournament_run;
 pub mod tournament_runner;
 pub mod training;
 

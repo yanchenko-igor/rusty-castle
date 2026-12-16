@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UCI engine manager</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;color:inherit}
+a:focus-visible,button:focus-visible{outline:2px solid #E0A23A;outline-offset:2px}
+.hov:hover{background:#2A2F35}
+.navlink:hover{background:#1C1F24}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: flex; background: #121417; color: #ECE9E2; font-family: 'Inter', system-ui, sans-serif; font-size: 14px; overflow: hidden">
+
+<nav aria-label="Primary" style="width: 72px; flex: none; box-sizing: border-box; background: #0E1013; border-right: 1px solid #2E3238; display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 6px">
+<div aria-hidden="true" style="width: 40px; height: 40px; border-radius: 10px; background: {{accent}}; color: #14161A; display: flex; align-items: center; justify-content: center; font-size: 24px; margin-bottom: 14px">♞︎</div>
+<a href="Play.dc.html" class="navlink" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #A3A9B0; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l12 7-12 7z"></path></svg>
+Play
+</a>
+<a href="Main.dc.html" class="navlink" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #A3A9B0; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-7"></path></svg>
+Analyze
+</a>
+<a href="Engines.dc.html" aria-current="page" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; background: #262A30; display: flex; flex-direction: column; align-items: center; gap: 4px; color: {{accent}}; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></svg>
+Engines
+</a>
+</nav>
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<header style="height: 56px; flex: none; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; border-bottom: 1px solid #2E3238">
+<div style="display: flex; align-items: baseline; gap: 12px">
+<h1 style="margin: 0; font-size: 18px; font-weight: 600">Engines</h1>
+<span style="color: #A3A9B0">Any program that speaks the UCI protocol</span>
+</div>
+<button type="button" onClick="{{startAdd}}" style="height: 36px; padding: 0 16px; border-radius: 8px; border: 0; background: {{accent}}; color: #14161A; font-weight: 600; cursor: pointer">Add engine</button>
+</header>
+
+<div style="flex: 1; min-height: 0; box-sizing: border-box; display: flex; gap: 24px; padding: 24px">
+
+<section aria-label="Installed engines" style="width: 340px; flex: none; display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0 0 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #A3A9B0">Installed</h2>
+<sc-for list="{{engines}}" as="en" hint-placeholder-count="2">
+<button type="button" aria-pressed="{{en.sel}}" onClick="{{en.pick}}" style="text-align: left; padding: 14px 16px; border-radius: 12px; border: 1px solid {{en.border}}; background: {{en.bg}}; cursor: pointer; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 16px; font-weight: 600">{{en.name}}</span>
+<span style="color: #A3A9B0; font-size: 13px">{{en.sub}}</span>
+<span style="display: flex; align-items: center; justify-content: space-between; font-size: 12px; margin-top: 4px">
+<span style="display: flex; align-items: center; gap: 6px; color: #A3A9B0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #7CC38E"></span>{{en.status}}</span>
+<span style="font-weight: 600; color: {{accent}}">{{en.roleLabel}}</span>
+</span>
+</button>
+</sc-for>
+<button type="button" onClick="{{startAdd}}" class="hov" style="padding: 18px 16px; border-radius: 12px; border: 1.5px dashed #3E444C; background: transparent; color: #A3A9B0; font-weight: 600; cursor: pointer">+ Add an engine executable</button>
+<div style="margin-top: auto; padding: 14px 16px; border-radius: 12px; background: #1B1E22; border: 1px solid #2E3238; font-size: 12.5px; line-height: 1.5; color: #A3A9B0">
+Engines run as separate processes. Chess Studio talks to them over stdin and stdout using UCI, so any compliant engine can be added.
+</div>
+</section>
+
+<sc-if value="{{showDetail}}" hint-placeholder-val="{{true}}">
+<section aria-label="Engine details" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<div style="background: #1B1E22; border: 1px solid #2E3238; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px">
+<div style="min-width: 0">
+<h2 style="margin: 0; font-size: 24px; font-weight: 600">{{cur.name}}</h2>
+<div style="margin-top: 4px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: #A3A9B0; word-break: break-all">{{cur.path}}</div>
+<div style="margin-top: 2px; font-size: 12.5px; color: #A3A9B0">by {{cur.author}}</div>
+</div>
+<button type="button" class="hov" onClick="{{runTest}}" style="flex: none; height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #3E444C; background: #23272C; font-weight: 600; cursor: pointer">Test handshake</button>
+</div>
+
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="font-size: 13px; font-weight: 600; color: #A3A9B0">Use as</span>
+<div role="group" aria-label="Engine role" style="display: flex; padding: 3px; border-radius: 10px; background: #14161A; gap: 3px">
+<sc-for list="{{roles}}" as="ro" hint-placeholder-count="2">
+<button type="button" aria-pressed="{{ro.on}}" onClick="{{ro.pick}}" style="height: 36px; padding: 0 16px; border: 0; border-radius: 8px; background: {{ro.bg}}; color: {{ro.fg}}; font-weight: 600; cursor: pointer">{{ro.label}}</button>
+</sc-for>
+</div>
+</div>
+
+<sc-if value="{{tested}}" hint-placeholder-val="{{false}}">
+<div role="status" style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 8px; background: #1D2B22; border: 1px solid #2F4A39; color: #A9DDB8">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>
+<span style="font-weight: 600">Handshake complete.</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px">uciok in {{cur.ms}} ms · readyok in 4 ms</span>
+</div>
+</sc-if>
+</div>
+
+<div style="flex: 1; min-height: 0; background: #1B1E22; border: 1px solid #2E3238; border-radius: 12px; display: flex; flex-direction: column; overflow: hidden">
+<div role="tablist" aria-label="Engine detail" style="display: flex; gap: 4px; padding: 0 8px; border-bottom: 1px solid #2E3238">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="2">
+<button type="button" role="tab" aria-selected="{{t.active}}" onClick="{{t.pick}}" style="height: 48px; padding: 0 14px; border: 0; border-bottom: 2px solid {{t.line}}; background: transparent; font-size: 14px; font-weight: 600; color: {{t.color}}; cursor: pointer">{{t.label}}</button>
+</sc-for>
+</div>
+
+<sc-if value="{{showOptions}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 0 20px">
+<sc-for list="{{optRows}}" as="o" hint-placeholder-count="6">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; border-bottom: 1px solid #2E3238">
+<div style="min-width: 0">
+<div style="font-weight: 500">{{o.name}}</div>
+<div style="font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: #A3A9B0; margin-top: 1px">{{o.meta}}</div>
+</div>
+<sc-if value="{{o.isSpin}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 6px">
+<button type="button" class="hov" aria-label="Decrease {{o.name}}" onClick="{{o.dec}}" style="width: 44px; height: 44px; border-radius: 8px; border: 1px solid #2E3238; background: #23272C; font-size: 20px; cursor: pointer">−</button>
+<span style="min-width: 88px; text-align: center; font-family: 'JetBrains Mono', monospace; font-size: 15px">{{o.text}}</span>
+<button type="button" class="hov" aria-label="Increase {{o.name}}" onClick="{{o.inc}}" style="width: 44px; height: 44px; border-radius: 8px; border: 1px solid #2E3238; background: #23272C; font-size: 20px; cursor: pointer">+</button>
+</div>
+</sc-if>
+<sc-if value="{{o.isCheck}}" hint-placeholder-val="{{false}}">
+<button type="button" role="switch" aria-checked="{{o.on}}" aria-label="{{o.name}}" onClick="{{o.toggle}}" style="width: 48px; height: 28px; box-sizing: border-box; padding: 3px; border-radius: 14px; border: 0; background: {{o.switchBg}}; display: flex; align-items: center; justify-content: {{o.knob}}; cursor: pointer">
+<span style="width: 22px; height: 22px; border-radius: 50%; background: #FBF8F0"></span>
+</button>
+</sc-if>
+<sc-if value="{{o.isString}}" hint-placeholder-val="{{false}}">
+<div style="max-width: 380px; padding: 10px 12px; border-radius: 8px; border: 1px solid #2E3238; background: #14161A; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; word-break: break-all">{{o.text}}</div>
+</sc-if>
+<sc-if value="{{o.isCombo}}" hint-placeholder-val="{{false}}">
+<div role="group" aria-label="{{o.name}}" style="display: flex; padding: 3px; border-radius: 10px; background: #14161A; gap: 3px">
+<sc-for list="{{o.choices}}" as="c" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{c.on}}" onClick="{{c.pick}}" style="height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: {{c.bg}}; color: {{c.fg}}; font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 600; cursor: pointer">{{c.label}}</button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{showHandshake}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; overflow: auto; box-sizing: border-box; padding: 14px 20px; background: #14161A; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 20px">
+<sc-for list="{{hsLines}}" as="ln" hint-placeholder-count="10">
+<div style="display: flex; gap: 10px; color: {{ln.color}}">
+<span style="flex: none; width: 12px; color: {{ln.arrowColor}}">{{ln.dir}}</span>
+<span style="flex: 1; min-width: 0; word-break: break-all">{{ln.t}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{adding}}" hint-placeholder-val="{{false}}">
+<section aria-label="Add an engine" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="background: #1B1E22; border: 1px solid #2E3238; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 20px; flex: 1">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<h2 style="margin: 0; font-size: 24px; font-weight: 600">Add an engine</h2>
+<button type="button" class="hov" onClick="{{cancelAdd}}" style="height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #3E444C; background: #23272C; font-weight: 600; cursor: pointer">Cancel</button>
+</div>
+<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 200px; border-radius: 12px; border: 1.5px dashed #3E444C; background: #16181C; text-align: center">
+<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#A3A9B0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></svg>
+<div style="font-weight: 600; font-size: 16px">Drop an engine executable here</div>
+<div style="color: #A3A9B0; font-size: 13px">or choose a file from your computer</div>
+</div>
+<ol style="margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+<li style="background: #16181C; border-radius: 10px; padding: 16px"><div style="font-size: 12px; font-weight: 700; color: {{accent}}">1 · Locate</div><div style="margin-top: 6px; line-height: 1.5">Pick the engine file. It is started as a child process.</div></li>
+<li style="background: #16181C; border-radius: 10px; padding: 16px"><div style="font-size: 12px; font-weight: 700; color: {{accent}}">2 · Handshake</div><div style="margin-top: 6px; line-height: 1.5">Chess Studio sends <span style="font-family: 'JetBrains Mono', monospace">uci</span> and waits for <span style="font-family: 'JetBrains Mono', monospace">uciok</span>, reading the engine name and its options.</div></li>
+<li style="background: #16181C; border-radius: 10px; padding: 16px"><div style="font-size: 12px; font-weight: 700; color: {{accent}}">3 · Confirm</div><div style="margin-top: 6px; line-height: 1.5">Review the options it reports, then save it to your list.</div></li>
+</ol>
+</div>
+</section>
+</sc-if>
+
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#E0A23A","options":["#E0A23A","#7CC38E","#6FA8E8"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  defs() {
+    return [
+      {
+        id: 'sf', name: 'Stockfish 17.1', sub: 'CPU · NNUE evaluation', author: 'the Stockfish developers',
+        path: '/usr/local/bin/stockfish', ms: 38,
+        opts: [
+          { n: 'Threads', t: 'spin', def: 1, min: 1, max: 1024, v: 4, step: 1 },
+          { n: 'Hash', t: 'spin', def: 16, min: 1, max: 33554432, v: 1024, mul: true, lo: 16 },
+          { n: 'MultiPV', t: 'spin', def: 1, min: 1, max: 256, v: 1, step: 1 },
+          { n: 'Skill Level', t: 'spin', def: 20, min: 0, max: 20, v: 20, step: 1 },
+          { n: 'UCI_LimitStrength', t: 'check', def: false, v: false },
+          { n: 'UCI_Elo', t: 'spin', def: 1320, min: 1320, max: 3190, v: 2000, step: 50 },
+          { n: 'Ponder', t: 'check', def: false, v: false },
+          { n: 'Move Overhead', t: 'spin', def: 10, min: 0, max: 5000, v: 10, step: 10 },
+          { n: 'SyzygyPath', t: 'string', def: '<empty>', v: '/data/syzygy' }
+        ]
+      },
+      {
+        id: 'lc0', name: 'Lc0 0.31', sub: 'GPU · Neural network', author: 'The LCZero Authors',
+        path: '/opt/lc0/lc0', ms: 612,
+        opts: [
+          { n: 'Backend', t: 'combo', def: 'cuda', vars: ['cuda', 'opencl', 'eigen'], v: 'cuda' },
+          { n: 'WeightsFile', t: 'string', def: '<autodiscover>', v: '/opt/lc0/networks/maia-1900.pb.gz' },
+          { n: 'Threads', t: 'spin', def: 2, min: 1, max: 128, v: 2, step: 1 },
+          { n: 'MultiPV', t: 'spin', def: 1, min: 1, max: 500, v: 1, step: 1 },
+          { n: 'SyzygyPath', t: 'string', def: '<empty>', v: '/data/syzygy' }
+        ]
+      }
+    ];
+  }
+  fmt(n) { return Number(n).toLocaleString('en-US'); }
+  renderVals() {
+    const D = this.defs();
+    const s = Object.assign({ sel: 'sf', tab: 'options', tested: {}, role: { sf: 'analysis', lc0: 'opponent' }, vals: {}, adding: false }, this.state || {});
+    const accent = this.props.accent || '#E0A23A';
+    const cur = D.filter((e) => e.id === s.sel)[0] || D[0];
+    const val = (e, o) => { const k = e.id + '.' + o.n; return s.vals[k] !== undefined ? s.vals[k] : o.v; };
+    const setVal = (e, o, v) => { const nv = Object.assign({}, s.vals); nv[e.id + '.' + o.n] = v; this.setState({ vals: nv }); };
+
+    const engines = D.map((e) => {
+      const on = e.id === s.sel && !s.adding;
+      return {
+        name: e.name, sub: e.sub, sel: on,
+        bg: on ? '#23272C' : '#1B1E22',
+        border: on ? accent : '#2E3238',
+        status: 'Ready · uciok in ' + e.ms + ' ms',
+        roleLabel: s.role[e.id] === 'analysis' ? 'Analysis engine' : 'Opponent',
+        pick: () => this.setState({ sel: e.id, adding: false })
+      };
+    });
+
+    const roleDefs = [['analysis', 'Analysis'], ['opponent', 'Opponent']];
+    const roles = roleDefs.map((r) => {
+      const on = s.role[cur.id] === r[0];
+      return {
+        label: r[1], on: on,
+        bg: on ? accent : 'transparent', fg: on ? '#14161A' : '#ECE9E2',
+        pick: () => { const nr = Object.assign({}, s.role); nr[cur.id] = r[0]; this.setState({ role: nr }); }
+      };
+    });
+
+    const optRows = cur.opts.map((o) => {
+      const v = val(cur, o);
+      const row = { name: o.n, isSpin: o.t === 'spin', isCheck: o.t === 'check', isString: o.t === 'string', isCombo: o.t === 'combo' };
+      if (o.t === 'spin') {
+        row.meta = 'spin · ' + this.fmt(o.min) + '–' + this.fmt(o.max);
+        row.text = this.fmt(v);
+        if (o.mul) {
+          row.dec = () => setVal(cur, o, Math.max(o.lo, v / 2));
+          row.inc = () => setVal(cur, o, Math.min(65536, v * 2));
+        } else {
+          row.dec = () => setVal(cur, o, Math.max(o.min, v - o.step));
+          row.inc = () => setVal(cur, o, Math.min(o.max, v + o.step));
+        }
+      } else if (o.t === 'check') {
+        row.meta = 'check';
+        row.on = !!v;
+        row.switchBg = v ? accent : '#3A3F46';
+        row.knob = v ? 'flex-end' : 'flex-start';
+        row.toggle = () => setVal(cur, o, !v);
+      } else if (o.t === 'string') {
+        row.meta = 'string';
+        row.text = String(v);
+      } else {
+        row.meta = 'combo';
+        row.choices = o.vars.map((x) => ({
+          label: x, on: x === v,
+          bg: x === v ? accent : 'transparent', fg: x === v ? '#14161A' : '#ECE9E2',
+          pick: () => setVal(cur, o, x)
+        }));
+      }
+      return row;
+    });
+
+    // handshake transcript
+    const hs = [];
+    const out = (t) => hs.push({ dir: '>', t: t, color: '#ECE9E2', arrowColor: accent });
+    const inn = (t) => hs.push({ dir: '<', t: t, color: '#A3A9B0', arrowColor: '#A3A9B0' });
+    out('uci');
+    inn('id name ' + cur.name);
+    inn('id author ' + cur.author);
+    cur.opts.forEach((o) => {
+      let line = 'option name ' + o.n + ' type ' + o.t + ' default ' + o.def;
+      if (o.t === 'spin') line += ' min ' + o.min + ' max ' + o.max;
+      if (o.t === 'combo') line += ' ' + o.vars.map((x) => 'var ' + x).join(' ');
+      inn(line);
+    });
+    inn('uciok');
+    cur.opts.forEach((o) => {
+      const v = val(cur, o);
+      if (v !== o.def && o.t !== 'string') out('setoption name ' + o.n + ' value ' + v);
+      if (o.t === 'string') out('setoption name ' + o.n + ' value ' + v);
+    });
+    out('isready');
+    inn('readyok');
+
+    const tabDefs = [['options', 'Options (' + cur.opts.length + ')'], ['handshake', 'Handshake log']];
+    const tabs = tabDefs.map((t) => ({
+      label: t[1], active: s.tab === t[0],
+      color: s.tab === t[0] ? accent : '#A3A9B0',
+      line: s.tab === t[0] ? accent : 'transparent',
+      pick: () => this.setState({ tab: t[0] })
+    }));
+
+    return {
+      accent: accent,
+      engines: engines,
+      cur: cur,
+      roles: roles,
+      tabs: tabs,
+      optRows: optRows,
+      hsLines: hs,
+      showOptions: s.tab === 'options',
+      showHandshake: s.tab === 'handshake',
+      showDetail: !s.adding,
+      adding: s.adding,
+      tested: !!s.tested[cur.id],
+      runTest: () => { const nt = Object.assign({}, s.tested); nt[cur.id] = true; this.setState({ tested: nt }); },
+      startAdd: () => this.setState({ adding: true }),
+      cancelAdd: () => this.setState({ adding: false })
+    };
+  }
+}
+</script>
+</body>
+</html>
