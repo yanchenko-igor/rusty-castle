@@ -297,14 +297,25 @@ fn build_ui(app: &Application) {
         let variant_dropdown = variant_dropdown.clone();
         let interactive = interactive.clone();
         restart_button.connect_clicked(move |_| {
-            // Leaving a tournament game: drop it so normal play resumes.
-            if let Some(mut game) = interactive.borrow_mut().take() {
-                game.shutdown();
+            // Leaving a tournament game: drop it and return to a normal game.
+            // Restarting into the tournament's start position would strand the
+            // board on a game that no longer exists.
+            let was_tournament = match interactive.borrow_mut().take() {
+                Some(mut game) => {
+                    game.shutdown();
+                    true
+                }
+                None => false,
+            };
+            if was_tournament {
+                session.borrow_mut().new_game();
+                status.set_text("left the tournament — new game");
+            } else {
+                session.borrow_mut().restart();
+                status.set_text("game restarted");
             }
-            session.borrow_mut().restart();
             sync_variant_dropdown(&variant_dropdown, &session.borrow());
             refresh();
-            status.set_text("game restarted");
         });
     }
     nav.append(&restart_button);
