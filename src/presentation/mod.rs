@@ -62,6 +62,10 @@ struct App {
     engine_options: Rc<RefCell<crate::application::engine_options::OptionValues>>,
     /// The tournament Run button, re-enabled when a game ends.
     run_button: gtk::Button,
+    /// Standings and finished games, shown after each game.
+    results: gtk::Label,
+    /// The list of finished tournament games, clickable for review.
+    games_list: gtk::ListBox,
     window: ApplicationWindow,
 }
 
@@ -103,12 +107,16 @@ impl App {
                     self.status.set_text("your move played — engine thinking");
                     advance_run(
                         &self.run,
-                        &self.session,
-                        &self.board,
-                        &self.moves,
-                        &self.updating,
-                        &self.status,
-                        &self.run_button,
+                        RunView {
+                            session: &self.session,
+                            board: &self.board,
+                            moves: &self.moves,
+                            updating: &self.updating,
+                            status: &self.status,
+                            run_button: &self.run_button,
+                            results: &self.results,
+                            games_list: &self.games_list,
+                        },
                     );
                 }
                 Err(error) => self.status.set_text(&format!("{error}")),
@@ -216,6 +224,14 @@ fn build_ui(app: &Application) {
     let edit = gtk::ToggleButton::with_label("Edit");
     let run_button = gtk::Button::with_label("Run");
     run_button.set_sensitive(false);
+    let results = gtk::Label::new(Some(""));
+    results.set_xalign(0.0);
+    results.set_wrap(true);
+    results.set_selectable(true);
+    results.add_css_class("monospace");
+
+    let games_list = gtk::ListBox::new();
+    games_list.set_selection_mode(gtk::SelectionMode::Single);
 
     let app_state = Rc::new(App {
         session,
@@ -234,6 +250,8 @@ fn build_ui(app: &Application) {
             crate::application::engine_options::OptionValues::default(),
         )),
         run_button: run_button.clone(),
+        results: results.clone(),
+        games_list: games_list.clone(),
         window: window.clone(),
     });
 
@@ -514,6 +532,9 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
     tournament_label.add_css_class("monospace");
     tab.append(&tournament_label);
 
+    // Standings and finished games, kept visible after the tournament ends.
+    tab.append(&app.results);
+
     wire_tournament(
         app,
         TournamentWidgets {
@@ -541,6 +562,55 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     title.set_xalign(0.0);
     title.add_css_class("title-2");
     panel.append(&title);
+
+    // Every finished tournament game, listed so one can be chosen.
+    let games_label = gtk::Label::new(Some("Tournament games"));
+    games_label.set_xalign(0.0);
+    games_label.add_css_class("dim-label");
+    panel.append(&games_label);
+
+    let games_scroll = ScrolledWindow::builder()
+        .child(&app.games_list)
+        .min_content_height(120)
+        .build();
+    panel.append(&games_scroll);
+
+    {
+        let app = app.clone();
+        let games_list = app.games_list.clone();
+        let updating = app.updating.clone();
+        games_list.connect_row_selected(move |_, row| {
+            if updating.get() {
+                return;
+            }
+            let Some(row) = row else { return };
+            let index = row.index() as usize;
+            let slot = app.run.borrow();
+            let Some(run) = slot.as_ref() else {
+                return;
+            };
+            let games = run.completed_games();
+            let Some(game) = games.get(index) else {
+                return;
+            };
+            // Replay the chosen game into the session for review.
+            let mut session = app.session.borrow_mut();
+            session.new_game();
+            for san in &game.moves {
+                if session.play_san_move(san).is_err() {
+                    break;
+                }
+            }
+            drop(session);
+            app.refresh();
+            app.status.set_text(&format!(
+                "reviewing {} - {} ({})",
+                game.pairing.white,
+                game.pairing.black,
+                describe_result(game.result)
+            ));
+        });
+    }
 
     let analyse_button = gtk::Button::with_label("Analyse position");
     panel.append(&analyse_button);
@@ -1240,12 +1310,16 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
             run_button.set_sensitive(false);
             advance_run(
                 &app.run,
-                &app.session,
-                &app.board,
-                &app.moves,
-                &app.updating,
-                &app.status,
-                &run_button,
+                RunView {
+                    session: &app.session,
+                    board: &app.board,
+                    moves: &app.moves,
+                    updating: &app.updating,
+                    status: &app.status,
+                    run_button: &run_button,
+                    results: &app.results,
+                    games_list: &app.games_list,
+                },
             );
         });
     }
@@ -1308,15 +1382,29 @@ fn wire_files(app: &Rc<App>, open: &gtk::Button, save: &gtk::Button) {
 }
 
 /// Plays engine moves until a human must move or the game ends.
-fn advance_run(
-    run: &RunSlot,
-    session: &Shared,
-    board: &DrawingArea,
-    moves: &ListBox,
-    updating: &Rc<std::cell::Cell<bool>>,
-    status: &gtk::Label,
-    run_button: &gtk::Button,
-) {
+/// The widgets a running tournament updates.
+struct RunView<'a> {
+    session: &'a Shared,
+    board: &'a DrawingArea,
+    moves: &'a ListBox,
+    updating: &'a Rc<std::cell::Cell<bool>>,
+    status: &'a gtk::Label,
+    run_button: &'a gtk::Button,
+    results: &'a gtk::Label,
+    games_list: &'a ListBox,
+}
+
+fn advance_run(run: &RunSlot, view: RunView<'_>) {
+    let RunView {
+        session,
+        board,
+        moves,
+        updating,
+        status,
+        run_button,
+        results,
+        games_list,
+    } = view;
     let taken = run.borrow_mut().take();
     let Some(mut current) = taken else {
         return;
@@ -1365,6 +1453,8 @@ fn advance_run(
     let updating = updating.clone();
     let status = status.clone();
     let run_button = run_button.clone();
+    let results = results.clone();
+    let games_list = games_list.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         loop {
             match receiver.try_recv() {
@@ -1423,6 +1513,10 @@ fn advance_run(
                             run_button.set_sensitive(true);
                         }
                     }
+                    // Show the standings and every finished game, so the
+                    // results are visible after the tournament ends.
+                    results.set_text(&format_results(&current));
+                    rebuild_games_list(&games_list, &current);
                     *run.borrow_mut() = Some(current);
                     return gtk::glib::ControlFlow::Break;
                 }
@@ -1552,5 +1646,66 @@ fn build_option_rows(
         none.set_wrap(true);
         none.add_css_class("dim-label");
         container.append(&none);
+    }
+}
+
+/// Formats the standings and every finished game for the results panel.
+fn format_results(run: &crate::application::tournament_run::TournamentRun) -> String {
+    let mut lines = Vec::new();
+
+    lines.push("Standings".to_owned());
+    for standing in run.standings() {
+        lines.push(format!(
+            "  {}  {:.1}  ({}+{}={})",
+            standing.participant, standing.points, standing.wins, standing.draws, standing.losses
+        ));
+    }
+
+    let games = run.completed_games();
+    if !games.is_empty() {
+        lines.push(String::new());
+        lines.push("Games".to_owned());
+        for game in games {
+            lines.push(format!(
+                "  {} - {}: {} ({} moves)",
+                game.pairing.white,
+                game.pairing.black,
+                describe_result(game.result),
+                game.moves.len()
+            ));
+        }
+    }
+
+    lines.join("\n")
+}
+
+/// Human-readable tournament result.
+fn describe_result(result: crate::application::tournament::GameResult) -> &'static str {
+    use crate::application::tournament::GameResult;
+    match result {
+        GameResult::WhiteWin => "1-0",
+        GameResult::BlackWin => "0-1",
+        GameResult::Draw => "1/2-1/2",
+    }
+}
+
+/// Rebuilds the list of finished tournament games.
+///
+/// Every completed game appears, so any of them can be chosen for review.
+fn rebuild_games_list(list: &ListBox, run: &crate::application::tournament_run::TournamentRun) {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+    for game in run.completed_games() {
+        let label = format!(
+            "{} - {}: {} ({} moves)",
+            game.pairing.white,
+            game.pairing.black,
+            describe_result(game.result),
+            game.moves.len()
+        );
+        let row = gtk::Label::new(Some(&label));
+        row.set_xalign(0.0);
+        list.append(&row);
     }
 }

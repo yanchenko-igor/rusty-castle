@@ -68,7 +68,11 @@ impl SavedTournament {
                 escape(&game.pairing.white),
                 escape(&game.pairing.black),
                 result_code(game.result),
-                escape("")
+                game.moves
+                    .iter()
+                    .map(|mv| escape(mv))
+                    .collect::<Vec<_>>()
+                    .join(" ")
             ));
         }
         out
@@ -112,6 +116,11 @@ impl SavedTournament {
                         .parse()
                         .map_err(|_| Error::InvalidInput("bad round".into()))?;
                     let result = parse_result(fields[3])?;
+                    // The fifth field holds the moves, space-separated.
+                    let moves = fields
+                        .get(4)
+                        .map(|field| field.split_whitespace().map(unescape).collect::<Vec<_>>())
+                        .unwrap_or_default();
                     games.push(CompletedGame {
                         pairing: Pairing {
                             round,
@@ -119,6 +128,7 @@ impl SavedTournament {
                             black: unescape(fields[2]),
                         },
                         result,
+                        moves,
                     });
                 }
                 _ => {}
@@ -131,7 +141,8 @@ impl SavedTournament {
 
         let mut progress = Progress::new();
         for game in games {
-            progress.record(game.pairing, game.result)?;
+            // Keep the moves: they are what makes a finished game reviewable.
+            progress.record_with_moves(game.pairing, game.result, game.moves)?;
         }
 
         Ok(Self {

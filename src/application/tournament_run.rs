@@ -220,8 +220,14 @@ impl TournamentRun {
 
     /// Records the current game's result and clears it.
     fn finish(&mut self, result: GameResult) -> Result<(), Error> {
+        // Keep the moves with the result so the game can be reviewed later.
+        let moves = self
+            .game
+            .as_ref()
+            .map(|game| game.history().to_vec())
+            .unwrap_or_default();
         if let Some(pairing) = self.current.take() {
-            self.progress.record(pairing, result)?;
+            self.progress.record_with_moves(pairing, result, moves)?;
         }
         if let Some(mut game) = self.game.take() {
             game.shutdown();
@@ -246,6 +252,16 @@ impl TournamentRun {
             game.shutdown();
         }
         self.current = None;
+    }
+
+    /// The completed games, with their moves, for review.
+    pub fn completed_games(&self) -> &[crate::application::tournament::CompletedGame] {
+        self.progress.completed()
+    }
+
+    /// The standings, best first.
+    pub fn standings(&self) -> Vec<crate::application::tournament::Standing> {
+        self.progress.standings(&self.tournament.participants)
     }
 
     /// Leaves the tournament entirely: stops the game and releases engines.
