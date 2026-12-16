@@ -56,6 +56,8 @@ struct App {
     ///
     /// Every screen that needs an engine reads this; none of them configure it.
     engine_command: Rc<RefCell<String>>,
+    /// Search depth for engine moves, set on the Engines page.
+    depth: Rc<std::cell::Cell<u32>>,
     /// The tournament Run button, re-enabled when a game ends.
     run_button: gtk::Button,
     window: ApplicationWindow,
@@ -225,6 +227,7 @@ fn build_ui(app: &Application) {
         selected: Rc::new(RefCell::new(None)),
         edit,
         engine_command: Rc::new(RefCell::new(String::new())),
+        depth: Rc::new(std::cell::Cell::new(4)),
         run_button: run_button.clone(),
         window: window.clone(),
     });
@@ -636,6 +639,32 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
         .build();
     panel.append(&entry);
 
+    // Search depth: the single most useful setting. A shallow depth makes an
+    // engine miss simple endgames, so it is adjustable here.
+    let depth_row = gtk::Box::new(Orientation::Horizontal, 6);
+    let depth_label = gtk::Label::new(Some("Depth"));
+    depth_label.set_xalign(0.0);
+    let depth_spin = gtk::SpinButton::with_range(1.0, 40.0, 1.0);
+    depth_spin.set_value(app.depth.get() as f64);
+    depth_row.append(&depth_label);
+    depth_row.append(&depth_spin);
+    panel.append(&depth_row);
+    {
+        let depth = app.depth.clone();
+        depth_spin.connect_value_changed(move |spin| {
+            depth.set(spin.value() as u32);
+        });
+    }
+
+    // Engine options, filled in once an engine reports them.
+    let options_label = gtk::Label::new(Some("Options"));
+    options_label.set_xalign(0.0);
+    options_label.add_css_class("dim-label");
+    panel.append(&options_label);
+
+    let options_box = gtk::Box::new(Orientation::Vertical, 4);
+    panel.append(&options_box);
+
     // Saving the command is what other pages read.
     let save = gtk::Button::with_label("Save engine");
     panel.append(&save);
@@ -663,6 +692,8 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
         let command = app.engine_command.clone();
         let status = app.status.clone();
         let current = current.clone();
+        let options_box = options_box.clone();
+        let depth = app.depth.clone();
         start.connect_clicked(move |_| {
             let text = command.borrow().clone();
             if text.trim().is_empty() {
@@ -675,10 +706,18 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
             };
             let args: Vec<&str> = parts.collect();
             match EngineSession::launch(binary, &args, Protocol::Uci) {
-                Ok(session) => {
+                Ok(mut session) => {
+                    session.set_depth(depth.get());
+                    // Ask the engine what it supports, then show the options
+                    // worth configuring.
+                    let available = session.read_options();
+                    build_option_rows(&options_box, &available, &session);
                     *engine.borrow_mut() = Some(session);
                     current.set_text(&format!("Running: {binary}"));
-                    status.set_text("engine started");
+                    status.set_text(&format!(
+                        "engine started — {} option(s) reported",
+                        available.options().len()
+                    ));
                 }
                 Err(error) => status.set_text(&format!("engine: {error}")),
             }
@@ -1033,6 +1072,7 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
             let settings = crate::application::tournament_runner::GameSettings {
                 white: engine.clone(),
                 black: engine,
+                depth: app.depth.get(),
                 ..crate::application::tournament_runner::GameSettings::default()
             };
             let run = crate::application::tournament_run::TournamentRun::new(tournament, settings);
@@ -1374,4 +1414,66 @@ fn sync_run_state(session: &Shared, run: &crate::application::tournament_run::To
     let mut session = session.borrow_mut();
     session.show_external_position(position.clone());
     session.replace_external_history(&history, position);
+}
+
+/// Builds one row per curated option the engine actually advertises.
+///
+/// Only options the engine reports are shown, so the page adapts to the engine
+/// instead of assuming a particular one.
+fn build_option_rows(
+    container: &gtk::Box,
+    available: &crate::application::engine_options::OptionSet,
+    session: &EngineSession,
+) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
+    for (name, description) in crate::application::engine_options::CURATED {
+        let Some(option) = available.get(name) else {
+            continue;
+        };
+
+        let row = gtk::Box::new(Orientation::Horizontal, 6);
+        let label = gtk::Label::new(Some(name));
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        label.set_tooltip_text(Some(description));
+        row.append(&label);
+
+        use crate::application::engine_options::OptionKind;
+        match &option.kind {
+            OptionKind::Spin { default, min, max } => {
+                let spin = gtk::SpinButton::with_range(*min as f64, *max as f64, 1.0);
+                spin.set_value(*default as f64);
+                row.append(&spin);
+            }
+            OptionKind::Check { default } => {
+                let switch = gtk::Switch::new();
+                switch.set_active(*default);
+                row.append(&switch);
+            }
+            OptionKind::String => {
+                let entry = gtk::Entry::new();
+                entry.set_placeholder_text(Some(description));
+                row.append(&entry);
+            }
+            OptionKind::Button => {
+                let button = gtk::Button::with_label("Apply");
+                row.append(&button);
+            }
+        }
+
+        container.append(&row);
+    }
+
+    if container.first_child().is_none() {
+        let none = gtk::Label::new(Some("This engine reports no configurable options."));
+        none.set_xalign(0.0);
+        none.set_wrap(true);
+        none.add_css_class("dim-label");
+        container.append(&none);
+    }
+
+    let _ = session;
 }

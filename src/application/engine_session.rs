@@ -11,6 +11,10 @@ pub struct EngineSession {
     engine: Engine,
     protocol: Protocol,
     engine_plays_black: bool,
+    /// Options to send before the first search.
+    options: crate::application::engine_options::OptionValues,
+    /// Search depth for each move.
+    depth: u32,
 }
 
 impl EngineSession {
@@ -20,7 +24,60 @@ impl EngineSession {
             engine,
             protocol,
             engine_plays_black: true,
+            options: crate::application::engine_options::OptionValues::default(),
+            depth: 4,
         })
+    }
+
+    /// Sets the search depth used for each move.
+    pub fn set_depth(&mut self, depth: u32) {
+        self.depth = depth.max(1);
+    }
+
+    pub fn depth(&self) -> u32 {
+        self.depth
+    }
+
+    /// Sets an engine option, sent before the next search.
+    pub fn set_option(&mut self, name: &str, value: &str) {
+        self.options.set(name, value);
+    }
+
+    /// Reads the options the engine advertises after `uci`.
+    ///
+    /// Collects `option ...` lines until `uciok`, with a bounded wait so a
+    /// silent engine cannot hang the caller.
+    pub fn read_options(&mut self) -> crate::application::engine_options::OptionSet {
+        let mut lines = Vec::new();
+        for _ in 0..200 {
+            match self.engine.try_recv() {
+                Some(crate::adapters::engines::EngineEvent::Line(line)) => {
+                    if line == "uciok" {
+                        break;
+                    }
+                    if line.starts_with("option ") {
+                        lines.push(line);
+                    }
+                }
+                Some(_) => {}
+                None => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+        crate::application::engine_options::OptionSet::parse(&lines)
+    }
+
+    /// Sends the configured options to the engine.
+    ///
+    /// Options the engine does not advertise are skipped, so a saved
+    /// configuration stays valid across engines.
+    pub fn apply_options(
+        &mut self,
+        available: &crate::application::engine_options::OptionSet,
+    ) -> Result<(), Error> {
+        for command in self.options.commands(available) {
+            self.engine.send(&command)?;
+        }
+        Ok(())
     }
 
     pub fn protocol(&self) -> Protocol {
@@ -29,7 +86,8 @@ impl EngineSession {
 
     /// Tells the engine the current position and asks for its move.
     pub fn request_move(&mut self, position: &Position) -> Result<(), Error> {
-        self.request_move_at_depth(position, 4)
+        let depth = self.depth;
+        self.request_move_at_depth(position, depth)
     }
 
     /// Asks for a move at a specific search depth.

@@ -5,6 +5,7 @@ pub mod annotation;
 pub mod clock;
 pub mod collection;
 pub mod engine_change;
+pub mod engine_options;
 pub mod engine_session;
 pub mod tournament;
 pub mod tournament_run;
