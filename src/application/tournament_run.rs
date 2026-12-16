@@ -51,6 +51,19 @@ impl TournamentRun {
         }
     }
 
+    /// Updates the engine settings used for the next game.
+    ///
+    /// Depth and options are read when a game starts, so changing them on the
+    /// Engines page after creating a tournament still takes effect.
+    pub fn set_settings(&mut self, settings: GameSettings) {
+        self.settings = settings;
+    }
+
+    /// The settings the next game will use.
+    pub fn settings(&self) -> &GameSettings {
+        &self.settings
+    }
+
     /// Marks a participant as human or computer.
     pub fn set_human(&mut self, participant: &str, human: bool) {
         self.humans.insert(participant.to_owned(), human);

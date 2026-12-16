@@ -157,6 +157,8 @@ impl InteractiveGame {
             )));
         }
         if self.moves >= self.settings.max_moves {
+            // The cap is a safety net, not a chess result. Report it as a
+            // draw so the tournament can continue, but the UI says why.
             return Ok(Some(GameResult::Draw));
         }
         if self.awaiting_human() {
@@ -341,19 +343,29 @@ fn launch(command: &str, protocol: Protocol) -> Result<EngineSession, Error> {
     EngineSession::launch(binary, &args, protocol)
 }
 
-fn wait_for_move(engine: &EngineSession) -> Result<String, Error> {
-    // A deep search at high thread counts can take minutes per move, so the
-    // wait is generous. A silent engine is still a failure, but only after a
-    // long grace period.
-    let timeout = std::time::Duration::from_secs(600);
+fn wait_for_move(engine: &mut EngineSession) -> Result<String, Error> {
+    // A deep search at high thread counts can take minutes per move. Rather
+    // than fail, ask the engine to stop and take the best move it has found:
+    // a partial search still yields a legal move, so the game continues.
+    let soft_limit = std::time::Duration::from_secs(120);
+    let hard_limit = std::time::Duration::from_secs(180);
     let start = std::time::Instant::now();
+    let mut asked_to_stop = false;
+
     loop {
         if let Some(result) = engine.poll_move() {
             return result;
         }
-        if start.elapsed() >= timeout {
+
+        let elapsed = start.elapsed();
+        if !asked_to_stop && elapsed >= soft_limit {
+            // Ask for the best move so far; the engine answers with `bestmove`.
+            engine.stop_search()?;
+            asked_to_stop = true;
+        }
+        if elapsed >= hard_limit {
             return Err(Error::InvalidInput(
-                "engine did not answer within 10 minutes".into(),
+                "engine did not answer even after being asked to stop".into(),
             ));
         }
         std::thread::sleep(Duration::from_millis(50));

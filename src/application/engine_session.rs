@@ -179,6 +179,17 @@ impl EngineSession {
         finished
     }
 
+    /// Tells the engine to stop searching and answer with what it has.
+    ///
+    /// A UCI engine replies to `stop` with `bestmove` for the partial search,
+    /// so a deep search can be cut short without losing the game.
+    pub fn stop_search(&mut self) -> Result<(), Error> {
+        if self.protocol == Protocol::Uci {
+            self.engine.send("stop")?;
+        }
+        Ok(())
+    }
+
     /// Polls for the engine's chosen move, if it has produced one.
     pub fn poll_move(&self) -> Option<Result<String, Error>> {
         while let Some(event) = self.engine.try_recv() {
