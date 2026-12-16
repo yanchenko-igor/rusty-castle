@@ -467,13 +467,20 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
     let tournament_button = gtk::Button::with_label("Create");
     let run_button = gtk::Button::with_label("Run");
     run_button.set_sensitive(false);
-    let human_toggle = gtk::ToggleButton::with_label("I play");
     let cancel_button = gtk::Button::with_label("Cancel");
     tournament_row.append(&tournament_button);
     tournament_row.append(&run_button);
-    tournament_row.append(&human_toggle);
     tournament_row.append(&cancel_button);
     tab.append(&tournament_row);
+
+    // One switch per participant: human or computer.
+    let players_label = gtk::Label::new(Some("Players"));
+    players_label.set_xalign(0.0);
+    players_label.add_css_class("dim-label");
+    tab.append(&players_label);
+
+    let players = gtk::Box::new(Orientation::Vertical, 4);
+    tab.append(&players);
 
     let tournament_label = gtk::Label::new(Some(""));
     tournament_label.set_xalign(0.0);
@@ -487,8 +494,8 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
         &tournament_entry,
         &tournament_button,
         &run_button,
-        &human_toggle,
         &cancel_button,
+        &players,
         &tournament_label,
     );
 
@@ -928,15 +935,17 @@ fn wire_tournament(
     entry: &gtk::Entry,
     create: &gtk::Button,
     run_button: &gtk::Button,
-    human: &gtk::ToggleButton,
     cancel: &gtk::Button,
+    players: &gtk::Box,
     label: &gtk::Label,
 ) {
+    // Creating a tournament builds one human/computer switch per participant.
     {
         let app = app.clone();
         let entry = entry.clone();
         let label = label.clone();
         let run_button = run_button.clone();
+        let players = players.clone();
         create.connect_clicked(move |_| {
             let participants: Vec<String> = entry
                 .text()
@@ -955,6 +964,7 @@ fn wire_tournament(
                     return;
                 }
             };
+
             let schedule = tournament.schedule();
             let mut lines = vec![format!("{} games scheduled", schedule.len())];
             for pairing in schedule.iter().take(8) {
@@ -964,12 +974,55 @@ fn wire_tournament(
                 ));
             }
             label.set_text(&lines.join("\n"));
-            app.status
-                .set_text("tournament created — press Run to play the first game");
-            *app.run.borrow_mut() = Some(crate::application::tournament_run::TournamentRun::new(
+
+            let run = crate::application::tournament_run::TournamentRun::new(
                 tournament,
                 crate::application::tournament_runner::GameSettings::default(),
-            ));
+            );
+
+            // Rebuild the participant switches.
+            while let Some(child) = players.first_child() {
+                players.remove(&child);
+            }
+            for (name, _) in run.participants() {
+                let row = gtk::Box::new(Orientation::Horizontal, 6);
+                let name_label = gtk::Label::new(Some(&name));
+                name_label.set_xalign(0.0);
+                name_label.set_hexpand(true);
+                row.append(&name_label);
+
+                let switch = gtk::Switch::new();
+                switch.set_active(false);
+                switch.set_tooltip_text(Some("Off: computer. On: human."));
+                {
+                    let app = app.clone();
+                    let name = name.clone();
+                    switch.connect_state_set(move |_, human| {
+                        if let Some(run) = app.run.borrow_mut().as_mut() {
+                            run.set_human(&name, human);
+                        }
+                        gtk::glib::Propagation::Proceed
+                    });
+                }
+                row.append(&switch);
+
+                let kind = gtk::Label::new(Some("computer"));
+                kind.add_css_class("dim-label");
+                {
+                    let kind = kind.clone();
+                    switch.connect_state_set(move |_, human| {
+                        kind.set_text(if human { "human" } else { "computer" });
+                        gtk::glib::Propagation::Proceed
+                    });
+                }
+                row.append(&kind);
+
+                players.append(&row);
+            }
+
+            *app.run.borrow_mut() = Some(run);
+            app.status
+                .set_text("tournament created — set players, then press Run");
             run_button.set_sensitive(true);
         });
     }
@@ -978,9 +1031,13 @@ fn wire_tournament(
         let app = app.clone();
         let label = label.clone();
         let run_button = run_button.clone();
+        let players = players.clone();
         cancel.connect_clicked(move |_| {
             app.run.borrow_mut().take();
             label.set_text("");
+            while let Some(child) = players.first_child() {
+                players.remove(&child);
+            }
             run_button.set_sensitive(false);
             app.session.borrow_mut().new_game();
             app.board.queue_draw();
@@ -992,7 +1049,6 @@ fn wire_tournament(
         let app = app.clone();
         let run_button = run_button.clone();
         let run_button_for_handler = run_button.clone();
-        let human = human.clone();
         run_button.connect_clicked(move |_| {
             let run_button = run_button_for_handler.clone();
             let started = {
@@ -1001,7 +1057,7 @@ fn wire_tournament(
                     app.status.set_text("create a tournament first");
                     return;
                 };
-                run.start_next(human.is_active())
+                run.start_next()
             };
             let position = match started {
                 Ok(Some(position)) => position,
@@ -1019,18 +1075,20 @@ fn wire_tournament(
             app.session.borrow_mut().start_external_game(position);
             app.board.queue_draw();
 
-            let pairing = app
-                .run
-                .borrow()
-                .as_ref()
-                .and_then(|run| run.current_pairing().cloned());
-            let name = pairing
-                .map(|pairing| format!("{} - {}", pairing.white, pairing.black))
-                .unwrap_or_default();
+            let (name, awaiting) = {
+                let slot = app.run.borrow();
+                let Some(run) = slot.as_ref() else {
+                    return;
+                };
+                let name = run
+                    .current_pairing()
+                    .map(|pairing| format!("{} - {}", pairing.white, pairing.black))
+                    .unwrap_or_default();
+                (name, run.awaiting_human())
+            };
 
-            if human.is_active() {
-                app.status
-                    .set_text(&format!("your game vs {name} — make your move"));
+            if awaiting {
+                app.status.set_text(&format!("{name} — make your move"));
                 return;
             }
 

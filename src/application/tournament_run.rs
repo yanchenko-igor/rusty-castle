@@ -32,6 +32,10 @@ pub struct TournamentRun {
     settings: GameSettings,
     /// The pairing currently being played, if any.
     current: Option<Pairing>,
+    /// Whether each participant is played by a human.
+    ///
+    /// Participants absent from this map are played by the engine.
+    humans: std::collections::BTreeMap<String, bool>,
 }
 
 impl TournamentRun {
@@ -43,7 +47,27 @@ impl TournamentRun {
             game: None,
             settings,
             current: None,
+            humans: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// Marks a participant as human or computer.
+    pub fn set_human(&mut self, participant: &str, human: bool) {
+        self.humans.insert(participant.to_owned(), human);
+    }
+
+    /// Whether a participant is played by a human.
+    pub fn is_human(&self, participant: &str) -> bool {
+        self.humans.get(participant).copied().unwrap_or(false)
+    }
+
+    /// The participants and whether each is human, in tournament order.
+    pub fn participants(&self) -> Vec<(String, bool)> {
+        self.tournament
+            .participants
+            .iter()
+            .map(|name| (name.clone(), self.is_human(name)))
+            .collect()
     }
 
     pub fn tournament(&self) -> &Tournament {
@@ -92,10 +116,10 @@ impl TournamentRun {
             .find(|pairing| !self.progress.is_completed(pairing))
     }
 
-    /// Starts the next game. `human_plays_white` makes the human take white.
+    /// Starts the next game, using each participant's human/computer setting.
     ///
     /// Returns the starting position, or `None` when the tournament is over.
-    pub fn start_next(&mut self, human_plays_white: bool) -> Result<Option<Position>, Error> {
+    pub fn start_next(&mut self) -> Result<Option<Position>, Error> {
         if self.game.is_some() {
             return Err(Error::InvalidInput("a game is already in progress".into()));
         }
@@ -103,12 +127,16 @@ impl TournamentRun {
             return Ok(None);
         };
 
+        let white_human = self.is_human(&pairing.white);
+        let black_human = self.is_human(&pairing.black);
+        let any_human = white_human || black_human;
+
         // Vary the opening per pairing so a deterministic engine does not
-        // replay the same game in every round.
+        // replay the same game in every round. A game with a human starts
+        // from the standard position so the human is never handed a move
+        // they did not see.
         let mut settings = self.settings.clone();
-        settings.opening = if human_plays_white {
-            // A human game starts from the standard position: the human must
-            // make the first move.
+        settings.opening = if any_human {
             Vec::new()
         } else {
             let seed = pairing
@@ -123,13 +151,15 @@ impl TournamentRun {
             )
         };
 
-        let (white, black) = if human_plays_white {
-            (Player::Human, Player::Engine(settings.black.clone()))
+        let white = if white_human {
+            Player::Human
         } else {
-            (
-                Player::Engine(settings.white.clone()),
-                Player::Engine(settings.black.clone()),
-            )
+            Player::Engine(settings.white.clone())
+        };
+        let black = if black_human {
+            Player::Human
+        } else {
+            Player::Engine(settings.black.clone())
         };
 
         let game = InteractiveGame::new(settings, white, black)?;

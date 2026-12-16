@@ -56,7 +56,7 @@ fn en05_run_starts_with_no_game() {
 fn en05_start_next_returns_the_starting_position() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    let position = run.start_next(false).expect("start").expect("position");
+    let position = run.start_next().expect("start").expect("position");
     // Engine games start from a varied opening, so the position is not the
     // standard start; it must still be a legal position.
     assert!(!position.fen().is_empty());
@@ -67,7 +67,10 @@ fn en05_start_next_returns_the_starting_position() {
 fn en05_human_game_starts_from_the_standard_position() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    let position = run.start_next(true).expect("start").expect("position");
+    // Mark both participants human so the game waits for a person.
+    run.set_human("A", true);
+    run.set_human("B", true);
+    let position = run.start_next().expect("start").expect("position");
     assert_eq!(
         position.fen(),
         rs_board::domain::Position::default().fen(),
@@ -79,15 +82,17 @@ fn en05_human_game_starts_from_the_standard_position() {
 fn en05_start_next_twice_is_rejected() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(false).expect("first");
-    assert!(run.start_next(false).is_err(), "a game is already running");
+    run.start_next().expect("first");
+    assert!(run.start_next().is_err(), "a game is already running");
 }
 
 #[test]
 fn en05_human_game_starts_with_the_human_to_move() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(true).expect("start");
+    run.set_human("A", true);
+    run.set_human("B", true);
+    run.start_next().expect("start");
     assert!(run.awaiting_human(), "human plays white and moves first");
 }
 
@@ -95,7 +100,9 @@ fn en05_human_game_starts_with_the_human_to_move() {
 fn en05_human_move_is_applied() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(true).expect("start");
+    run.set_human("A", true);
+    run.set_human("B", true);
+    run.start_next().expect("start");
     run.play_human_move("d2d4").expect("human move");
     assert_eq!(run.history().len(), 1);
     assert_eq!(run.history()[0], "d4");
@@ -105,7 +112,7 @@ fn en05_human_move_is_applied() {
 fn en05_engine_move_advances_the_game() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(false).expect("start");
+    run.start_next().expect("start");
     let before = run.position().expect("position").fen();
     let outcome = run.play_engine_move().expect("engine move");
 
@@ -125,7 +132,7 @@ fn en05_engine_move_advances_the_game() {
 fn en05_cancel_clears_the_game() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(false).expect("start");
+    run.start_next().expect("start");
     assert!(run.current_pairing().is_some());
 
     run.cancel();
@@ -138,7 +145,7 @@ fn en05_cancel_clears_the_game() {
 fn en05_cancel_is_idempotent() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(false).expect("start");
+    run.start_next().expect("start");
     run.cancel();
     run.cancel();
     assert!(run.current_pairing().is_none());
@@ -148,7 +155,7 @@ fn en05_cancel_is_idempotent() {
 fn en05_cancel_keeps_completed_results() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(false).expect("start");
+    run.start_next().expect("start");
     // Play until the game ends.
     for _ in 0..200 {
         if let Outcome::Finished(_) = run.play_engine_move().expect("move") {
@@ -170,7 +177,7 @@ fn en05_cancel_keeps_completed_results() {
 fn en05_abandoning_a_game_records_a_draw() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(false).expect("start");
+    run.start_next().expect("start");
     run.abandon_current().expect("abandon");
     assert_eq!(run.progress().completed().len(), 1);
     assert_eq!(run.progress().completed()[0].result, GameResult::Draw);
@@ -182,7 +189,7 @@ fn en05_run_is_complete_after_every_game() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
     for _ in 0..3 {
-        run.start_next(false).expect("start");
+        run.start_next().expect("start");
         for _ in 0..200 {
             if let Outcome::Finished(_) = run.play_engine_move().expect("move") {
                 break;
@@ -190,14 +197,14 @@ fn en05_run_is_complete_after_every_game() {
         }
     }
     assert!(run.is_complete(), "all three games should be played");
-    assert!(run.start_next(false).expect("start").is_none());
+    assert!(run.start_next().expect("start").is_none());
 }
 
 #[test]
 fn en05_dropping_the_run_releases_engines() {
     let engine = alternating_engine();
     let mut run = TournamentRun::new(tournament(), settings(&engine));
-    run.start_next(false).expect("start");
+    run.start_next().expect("start");
     run.play_engine_move().expect("move");
     // Dropping the run must not panic and must shut the engines down.
     drop(run);
