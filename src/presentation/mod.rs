@@ -463,6 +463,12 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
         .build();
     tab.append(&tournament_entry);
 
+    // The engine that plays every computer participant.
+    let engine_entry = gtk::Entry::builder()
+        .placeholder_text("Engine command (e.g. /usr/sbin/stockfish)")
+        .build();
+    tab.append(&engine_entry);
+
     let tournament_row = gtk::Box::new(Orientation::Horizontal, 6);
     let tournament_button = gtk::Button::with_label("Create");
     let run_button = gtk::Button::with_label("Run");
@@ -491,12 +497,15 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
 
     wire_tournament(
         app,
-        &tournament_entry,
-        &tournament_button,
-        &run_button,
-        &cancel_button,
-        &players,
-        &tournament_label,
+        TournamentWidgets {
+            entry: &tournament_entry,
+            engine_entry: &engine_entry,
+            create: &tournament_button,
+            run_button: &run_button,
+            cancel: &cancel_button,
+            players: &players,
+            label: &tournament_label,
+        },
     );
 
     let spacer = gtk::Box::new(Orientation::Vertical, 0);
@@ -930,19 +939,32 @@ fn wire_move_list(app: &Rc<App>) {
 }
 
 /// Tournament controls: create, run, cancel.
-fn wire_tournament(
-    app: &Rc<App>,
-    entry: &gtk::Entry,
-    create: &gtk::Button,
-    run_button: &gtk::Button,
-    cancel: &gtk::Button,
-    players: &gtk::Box,
-    label: &gtk::Label,
-) {
+/// The widgets the tournament tab wires together.
+struct TournamentWidgets<'a> {
+    entry: &'a gtk::Entry,
+    engine_entry: &'a gtk::Entry,
+    create: &'a gtk::Button,
+    run_button: &'a gtk::Button,
+    cancel: &'a gtk::Button,
+    players: &'a gtk::Box,
+    label: &'a gtk::Label,
+}
+
+fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
+    let TournamentWidgets {
+        entry,
+        engine_entry,
+        create,
+        run_button,
+        cancel,
+        players,
+        label,
+    } = widgets;
     // Creating a tournament builds one human/computer switch per participant.
     {
         let app = app.clone();
         let entry = entry.clone();
+        let engine_entry = engine_entry.clone();
         let label = label.clone();
         let run_button = run_button.clone();
         let players = players.clone();
@@ -975,10 +997,18 @@ fn wire_tournament(
             }
             label.set_text(&lines.join("\n"));
 
-            let run = crate::application::tournament_run::TournamentRun::new(
-                tournament,
-                crate::application::tournament_runner::GameSettings::default(),
-            );
+            let engine = engine_entry.text().to_string();
+            if engine.trim().is_empty() {
+                app.status
+                    .set_text("enter an engine command for the computer players");
+                return;
+            }
+            let settings = crate::application::tournament_runner::GameSettings {
+                white: engine.clone(),
+                black: engine,
+                ..crate::application::tournament_runner::GameSettings::default()
+            };
+            let run = crate::application::tournament_run::TournamentRun::new(tournament, settings);
 
             // Rebuild the participant switches.
             while let Some(child) = players.first_child() {
@@ -1223,7 +1253,8 @@ fn advance_run(run: &RunSlot, session: &Shared, board: &DrawingArea, status: &gt
                             status.set_text("your move");
                         }
                         Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {}
-                        Err(error) => status.set_text(&format!("engine: {error}")),
+                        Err(error) => status
+                            .set_text(&format!("game stopped: {error} — check the engine command")),
                     }
                     *run.borrow_mut() = Some(current);
                     return gtk::glib::ControlFlow::Break;
