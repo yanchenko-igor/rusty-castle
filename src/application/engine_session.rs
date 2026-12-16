@@ -43,26 +43,40 @@ impl EngineSession {
         self.options.set(name, value);
     }
 
+    /// Replaces the whole option set, e.g. from saved settings.
+    pub fn set_options(&mut self, options: crate::application::engine_options::OptionValues) {
+        self.options = options;
+    }
+
     /// Reads the options the engine advertises after `uci`.
     ///
     /// Collects `option ...` lines until `uciok`, with a bounded wait so a
     /// silent engine cannot hang the caller.
     pub fn read_options(&mut self) -> crate::application::engine_options::OptionSet {
         let mut lines = Vec::new();
-        for _ in 0..200 {
+        let mut seen_uciok = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+
+        while std::time::Instant::now() < deadline {
             match self.engine.try_recv() {
                 Some(crate::adapters::engines::EngineEvent::Line(line)) => {
                     if line == "uciok" {
+                        seen_uciok = true;
                         break;
                     }
                     if line.starts_with("option ") {
                         lines.push(line);
                     }
+                    // Any other line (id, readyok) is not ours to consume.
                 }
                 Some(_) => {}
                 None => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         }
+
+        // If uciok never arrived, the engine may not have finished its
+        // handshake; the options collected so far are still usable.
+        let _ = seen_uciok;
         crate::application::engine_options::OptionSet::parse(&lines)
     }
 

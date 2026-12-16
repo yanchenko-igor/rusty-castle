@@ -173,6 +173,7 @@ impl InteractiveGame {
             if self.white.is_none() {
                 let mut engine = launch(&command, self.settings.protocol)?;
                 // Options are sent once, before the first search.
+                engine.set_options(self.settings.options.clone());
                 let available = engine.read_options();
                 engine.apply_options(&available)?;
                 self.white = Some(engine);
@@ -181,6 +182,7 @@ impl InteractiveGame {
         } else {
             if self.black.is_none() {
                 let mut engine = launch(&command, self.settings.protocol)?;
+                engine.set_options(self.settings.options.clone());
                 let available = engine.read_options();
                 engine.apply_options(&available)?;
                 self.black = Some(engine);

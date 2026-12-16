@@ -224,6 +224,17 @@ impl TournamentRun {
         Ok(())
     }
 
+    /// Discards the current game without recording a result.
+    ///
+    /// Used to recover from an engine failure: the game is dropped and the
+    /// pairing stays unplayed, so pressing Run starts it again.
+    pub fn discard_current(&mut self) {
+        if let Some(mut game) = self.game.take() {
+            game.shutdown();
+        }
+        self.current = None;
+    }
+
     /// Leaves the tournament entirely: stops the game and releases engines.
     pub fn cancel(&mut self) {
         if let Some(mut game) = self.game.take() {

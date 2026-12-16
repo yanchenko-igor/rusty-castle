@@ -1344,7 +1344,7 @@ fn advance_run(
                     status.set_text(&format!("playing — {} move(s)", history.len()));
                 }
                 Ok(Streamed::Done(current, outcome)) => {
-                    let current = *current;
+                    let mut current = *current;
                     let remaining = current
                         .tournament()
                         .schedule()
@@ -1373,15 +1373,12 @@ fn advance_run(
                             run_button.set_sensitive(true);
                         }
                         Err(error) => {
-                            let command = current
-                                .tournament()
-                                .participants
-                                .first()
-                                .cloned()
-                                .unwrap_or_default();
+                            let moves_played = current.history().len();
+                            // Drop the dead game so the pairing stays unplayed
+                            // and pressing Run starts it again.
+                            current.discard_current();
                             status.set_text(&format!(
-                                "game stopped after {} move(s): {error} (engine: {command})",
-                                current.history().len()
+                                "game stopped after {moves_played} move(s): {error} — press Run to retry"
                             ));
                             run_button.set_sensitive(true);
                         }
