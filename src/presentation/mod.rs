@@ -1167,43 +1167,88 @@ fn advance_run(run: &RunSlot, session: &Shared, board: &DrawingArea, status: &gt
         return;
     }
 
+    // The worker streams every position so the board follows the game live.
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        // Report the starting position before the first engine call, so the
+        // board is correct even if the engine is slow to answer.
+        let _ = sender.send(Streamed::Position(
+            Box::new(current.position().cloned()),
+            current.history().to_vec(),
+        ));
         let outcome = loop {
             match current.play_engine_move() {
-                Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => continue,
+                Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {
+                    // Report the position reached before asking for the next
+                    // move, so the board is never a move behind.
+                    let _ = sender.send(Streamed::Position(
+                        Box::new(current.position().cloned()),
+                        current.history().to_vec(),
+                    ));
+                    continue;
+                }
                 Ok(outcome) => break Ok(outcome),
                 Err(error) => break Err(error),
             }
         };
-        let _ = sender.send((current, outcome));
+        let _ = sender.send(Streamed::Position(
+            Box::new(current.position().cloned()),
+            current.history().to_vec(),
+        ));
+        let _ = sender.send(Streamed::Done(Box::new(current), outcome));
     });
 
     let run = run.clone();
     let session = session.clone();
     let board = board.clone();
     let status = status.clone();
-    gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-        let Ok((current, outcome)) = receiver.try_recv() else {
-            return gtk::glib::ControlFlow::Continue;
-        };
-
-        sync_run_state(&session, &current);
-        board.queue_draw();
-
-        match outcome {
-            Ok(crate::application::tournament_run::Outcome::Finished(result)) => {
-                status.set_text(&format!("game over: {result:?}"));
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+        loop {
+            match receiver.try_recv() {
+                Ok(Streamed::Position(position, history)) => {
+                    if let Some(position) = *position {
+                        let mut session = session.borrow_mut();
+                        session.show_external_position(position.clone());
+                        session.replace_external_history(&history, position);
+                    }
+                    board.queue_draw();
+                }
+                Ok(Streamed::Done(current, outcome)) => {
+                    let current = *current;
+                    match outcome {
+                        Ok(crate::application::tournament_run::Outcome::Finished(result)) => {
+                            status.set_text(&format!("game over: {result:?}"));
+                        }
+                        Ok(crate::application::tournament_run::Outcome::AwaitingHuman) => {
+                            status.set_text("your move");
+                        }
+                        Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {}
+                        Err(error) => status.set_text(&format!("engine: {error}")),
+                    }
+                    *run.borrow_mut() = Some(current);
+                    return gtk::glib::ControlFlow::Break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    status.set_text("engine stopped unexpectedly");
+                    return gtk::glib::ControlFlow::Break;
+                }
             }
-            Ok(crate::application::tournament_run::Outcome::AwaitingHuman) => {
-                status.set_text("your move");
-            }
-            Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {}
-            Err(error) => status.set_text(&format!("engine: {error}")),
         }
-        *run.borrow_mut() = Some(current);
-        gtk::glib::ControlFlow::Break
     });
+}
+
+/// Messages streamed from a tournament game worker.
+enum Streamed {
+    /// A position reached during play, with the move list so far.
+    Position(Box<Option<crate::domain::Position>>, Vec<String>),
+    /// The game ended; the run is handed back.
+    Done(
+        Box<crate::application::tournament_run::TournamentRun>,
+        Result<crate::application::tournament_run::Outcome, crate::Error>,
+    ),
 }
 
 /// Mirrors the run's current game into the session.
