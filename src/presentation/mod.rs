@@ -295,7 +295,12 @@ fn build_ui(app: &Application) {
         let refresh = refresh.clone();
         let status = status.clone();
         let variant_dropdown = variant_dropdown.clone();
+        let interactive = interactive.clone();
         restart_button.connect_clicked(move |_| {
+            // Leaving a tournament game: drop it so normal play resumes.
+            if let Some(mut game) = interactive.borrow_mut().take() {
+                game.shutdown();
+            }
             session.borrow_mut().restart();
             sync_variant_dropdown(&variant_dropdown, &session.borrow());
             refresh();
@@ -310,7 +315,12 @@ fn build_ui(app: &Application) {
         let refresh = refresh.clone();
         let status = status.clone();
         let variant_dropdown = variant_dropdown.clone();
+        let interactive = interactive.clone();
         new_button.connect_clicked(move |_| {
+            // Leaving a tournament game: drop it so normal play resumes.
+            if let Some(mut game) = interactive.borrow_mut().take() {
+                game.shutdown();
+            }
             session.borrow_mut().new_game();
             sync_variant_dropdown(&variant_dropdown, &session.borrow());
             refresh();
@@ -409,10 +419,14 @@ fn build_ui(app: &Application) {
     run_tournament_button.set_sensitive(false);
     let human_toggle = gtk::ToggleButton::with_label("I play");
     human_toggle.set_tooltip_text(Some("Play one side yourself instead of engine vs engine"));
+    let cancel_tournament_button = gtk::Button::with_label("Cancel");
+    cancel_tournament_button
+        .set_tooltip_text(Some("Leave the tournament and return to normal play"));
     tournament_bar.append(&tournament_entry);
     tournament_bar.append(&tournament_button);
     tournament_bar.append(&run_tournament_button);
     tournament_bar.append(&human_toggle);
+    tournament_bar.append(&cancel_tournament_button);
 
     let tournament_label = gtk::Label::new(Some(""));
     tournament_label.set_xalign(0.0);
@@ -528,6 +542,35 @@ fn build_ui(app: &Application) {
             // A new tournament starts with no results.
             *tournament_progress.borrow_mut() = crate::application::tournament::Progress::new();
             run_tournament_button.set_sensitive(true);
+        });
+    }
+
+    // Cancelling a tournament returns to normal play.
+    {
+        let interactive = interactive.clone();
+        let active_tournament = active_tournament.clone();
+        let tournament_progress = tournament_progress.clone();
+        let tournament_label = tournament_label.clone();
+        let status = status.clone();
+        let session = session.clone();
+        let refresh = refresh.clone();
+        let variant_dropdown = variant_dropdown.clone();
+        let run_tournament_button = run_tournament_button.clone();
+        cancel_tournament_button.connect_clicked(move |_| {
+            // Stop any game in progress and release its engines.
+            if let Some(mut game) = interactive.borrow_mut().take() {
+                game.shutdown();
+            }
+            *active_tournament.borrow_mut() = None;
+            *tournament_progress.borrow_mut() = crate::application::tournament::Progress::new();
+            tournament_label.set_text("");
+            run_tournament_button.set_sensitive(false);
+
+            // Return the board to a normal game.
+            session.borrow_mut().new_game();
+            sync_variant_dropdown(&variant_dropdown, &session.borrow());
+            refresh();
+            status.set_text("tournament cancelled");
         });
     }
 
