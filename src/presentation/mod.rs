@@ -292,7 +292,10 @@ fn board_and_panel(board: &DrawingArea, panel: &impl IsA<gtk::Widget>) -> gtk::B
     row
 }
 
-/// Play: clocks, variant, tournament, and engine controls.
+/// Play: a Game tab for ordinary play and a Tournament tab for tournaments.
+///
+/// The two are separate so a normal game is never cluttered with tournament
+/// controls.
 fn build_play_panel(app: &Rc<App>) -> gtk::Box {
     let panel = gtk::Box::new(Orientation::Vertical, 10);
     panel.set_width_request(300);
@@ -302,6 +305,26 @@ fn build_play_panel(app: &Rc<App>) -> gtk::Box {
     title.add_css_class("title-2");
     panel.append(&title);
 
+    let tabs = gtk::Notebook::new();
+    tabs.set_vexpand(true);
+    tabs.append_page(&build_game_tab(app), Some(&gtk::Label::new(Some("Game"))));
+    tabs.append_page(
+        &build_tournament_tab(app),
+        Some(&gtk::Label::new(Some("Tournament"))),
+    );
+    panel.append(&tabs);
+
+    panel
+}
+
+/// The Game tab: clocks, variant, and the engine for ordinary play.
+fn build_game_tab(app: &Rc<App>) -> gtk::Box {
+    let tab = gtk::Box::new(Orientation::Vertical, 10);
+    tab.set_margin_top(10);
+    tab.set_margin_bottom(10);
+    tab.set_margin_start(10);
+    tab.set_margin_end(10);
+
     // Clock controls.
     let clock_row = gtk::Box::new(Orientation::Horizontal, 6);
     let clock_button = gtk::Button::with_label("Start 5+0");
@@ -309,7 +332,7 @@ fn build_play_panel(app: &Rc<App>) -> gtk::Box {
     clock_label.add_css_class("monospace");
     clock_row.append(&clock_button);
     clock_row.append(&clock_label);
-    panel.append(&clock_row);
+    tab.append(&clock_row);
 
     {
         let session = app.session.clone();
@@ -371,7 +394,7 @@ fn build_play_panel(app: &Rc<App>) -> gtk::Box {
         .collect();
     let variant_dropdown = gtk::DropDown::from_strings(&variant_names);
     variant_dropdown.set_selected(0);
-    panel.append(&variant_dropdown);
+    tab.append(&variant_dropdown);
     {
         let session = app.session.clone();
         let status = app.status.clone();
@@ -387,48 +410,13 @@ fn build_play_panel(app: &Rc<App>) -> gtk::Box {
         });
     }
 
-    // Tournament controls.
-    let tournament_entry = gtk::Entry::builder()
-        .placeholder_text("Players: A, B, C")
-        .build();
-    panel.append(&tournament_entry);
-
-    let tournament_row = gtk::Box::new(Orientation::Horizontal, 6);
-    let tournament_button = gtk::Button::with_label("Create");
-    let run_button = gtk::Button::with_label("Run");
-    run_button.set_sensitive(false);
-    let human_toggle = gtk::ToggleButton::with_label("I play");
-    let cancel_button = gtk::Button::with_label("Cancel");
-    tournament_row.append(&tournament_button);
-    tournament_row.append(&run_button);
-    tournament_row.append(&human_toggle);
-    tournament_row.append(&cancel_button);
-    panel.append(&tournament_row);
-
-    let tournament_label = gtk::Label::new(Some(""));
-    tournament_label.set_xalign(0.0);
-    tournament_label.set_wrap(true);
-    tournament_label.set_selectable(true);
-    tournament_label.add_css_class("monospace");
-    panel.append(&tournament_label);
-
-    wire_tournament(
-        app,
-        &tournament_entry,
-        &tournament_button,
-        &run_button,
-        &human_toggle,
-        &cancel_button,
-        &tournament_label,
-    );
-
-    // Engine command for play.
+    // Engine for ordinary play.
     let engine_entry = gtk::Entry::builder()
         .placeholder_text("Engine command")
         .build();
-    panel.append(&engine_entry);
+    tab.append(&engine_entry);
     let engine_button = gtk::Button::with_label("Start engine");
-    panel.append(&engine_button);
+    tab.append(&engine_button);
     {
         let engine = app.engine.clone();
         let status = app.status.clone();
@@ -452,8 +440,62 @@ fn build_play_panel(app: &Rc<App>) -> gtk::Box {
 
     let spacer = gtk::Box::new(Orientation::Vertical, 0);
     spacer.set_vexpand(true);
-    panel.append(&spacer);
-    panel
+    tab.append(&spacer);
+    tab
+}
+
+/// The Tournament tab: create, run, and cancel a tournament.
+fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
+    let tab = gtk::Box::new(Orientation::Vertical, 10);
+    tab.set_margin_top(10);
+    tab.set_margin_bottom(10);
+    tab.set_margin_start(10);
+    tab.set_margin_end(10);
+
+    let hint = gtk::Label::new(Some("Round-robin between engines or against you."));
+    hint.set_xalign(0.0);
+    hint.set_wrap(true);
+    hint.add_css_class("dim-label");
+    tab.append(&hint);
+
+    let tournament_entry = gtk::Entry::builder()
+        .placeholder_text("Players: A, B, C")
+        .build();
+    tab.append(&tournament_entry);
+
+    let tournament_row = gtk::Box::new(Orientation::Horizontal, 6);
+    let tournament_button = gtk::Button::with_label("Create");
+    let run_button = gtk::Button::with_label("Run");
+    run_button.set_sensitive(false);
+    let human_toggle = gtk::ToggleButton::with_label("I play");
+    let cancel_button = gtk::Button::with_label("Cancel");
+    tournament_row.append(&tournament_button);
+    tournament_row.append(&run_button);
+    tournament_row.append(&human_toggle);
+    tournament_row.append(&cancel_button);
+    tab.append(&tournament_row);
+
+    let tournament_label = gtk::Label::new(Some(""));
+    tournament_label.set_xalign(0.0);
+    tournament_label.set_wrap(true);
+    tournament_label.set_selectable(true);
+    tournament_label.add_css_class("monospace");
+    tab.append(&tournament_label);
+
+    wire_tournament(
+        app,
+        &tournament_entry,
+        &tournament_button,
+        &run_button,
+        &human_toggle,
+        &cancel_button,
+        &tournament_label,
+    );
+
+    let spacer = gtk::Box::new(Orientation::Vertical, 0);
+    spacer.set_vexpand(true);
+    tab.append(&spacer);
+    tab
 }
 
 /// Analyze: engine output, import, and export.
