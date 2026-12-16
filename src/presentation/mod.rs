@@ -52,6 +52,10 @@ struct App {
     selected: Rc<RefCell<Option<usize>>>,
     /// Edit mode: clicking a square cycles its piece.
     edit: gtk::ToggleButton,
+    /// The engine command configured on the Engines page.
+    ///
+    /// Every screen that needs an engine reads this; none of them configure it.
+    engine_command: Rc<RefCell<String>>,
     window: ApplicationWindow,
 }
 
@@ -208,6 +212,7 @@ fn build_ui(app: &Application) {
         updating: Rc::new(std::cell::Cell::new(false)),
         selected: Rc::new(RefCell::new(None)),
         edit,
+        engine_command: Rc::new(RefCell::new(String::new())),
         window: window.clone(),
     });
 
@@ -410,21 +415,21 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
         });
     }
 
-    // Engine for ordinary play.
-    let engine_entry = gtk::Entry::builder()
-        .placeholder_text("Engine command")
-        .build();
-    tab.append(&engine_entry);
-    let engine_button = gtk::Button::with_label("Start engine");
+    // The engine is configured on the Engines page, not here.
+    let engine_button = gtk::Button::with_label("Start configured engine");
     tab.append(&engine_button);
     {
         let engine = app.engine.clone();
+        let command = app.engine_command.clone();
         let status = app.status.clone();
         engine_button.connect_clicked(move |_| {
-            let command = engine_entry.text().to_string();
+            let command = command.borrow().clone();
+            if command.trim().is_empty() {
+                status.set_text("configure an engine on the Engines page first");
+                return;
+            }
             let mut parts = command.split_whitespace();
             let Some(binary) = parts.next() else {
-                status.set_text("enter an engine command");
                 return;
             };
             let args: Vec<&str> = parts.collect();
@@ -463,12 +468,6 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
         .build();
     tab.append(&tournament_entry);
 
-    // The engine that plays every computer participant.
-    let engine_entry = gtk::Entry::builder()
-        .placeholder_text("Engine command (e.g. /usr/sbin/stockfish)")
-        .build();
-    tab.append(&engine_entry);
-
     let tournament_row = gtk::Box::new(Orientation::Horizontal, 6);
     let tournament_button = gtk::Button::with_label("Create");
     let run_button = gtk::Button::with_label("Run");
@@ -499,7 +498,6 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
         app,
         TournamentWidgets {
             entry: &tournament_entry,
-            engine_entry: &engine_entry,
             create: &tournament_button,
             run_button: &run_button,
             cancel: &cancel_button,
@@ -626,17 +624,41 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
         .build();
     panel.append(&entry);
 
+    // Saving the command is what other pages read.
+    let save = gtk::Button::with_label("Save engine");
+    panel.append(&save);
+    {
+        let command = app.engine_command.clone();
+        let status = app.status.clone();
+        let current = current.clone();
+        let entry = entry.clone();
+        save.connect_clicked(move |_| {
+            let text = entry.text().to_string();
+            if text.trim().is_empty() {
+                status.set_text("enter an engine command");
+                return;
+            }
+            *command.borrow_mut() = text.clone();
+            current.set_text(&format!("Configured: {text}"));
+            status.set_text("engine saved");
+        });
+    }
+
     let start = gtk::Button::with_label("Start engine");
     panel.append(&start);
     {
         let engine = app.engine.clone();
+        let command = app.engine_command.clone();
         let status = app.status.clone();
         let current = current.clone();
         start.connect_clicked(move |_| {
-            let command = entry.text().to_string();
-            let mut parts = command.split_whitespace();
+            let text = command.borrow().clone();
+            if text.trim().is_empty() {
+                status.set_text("save an engine first");
+                return;
+            }
+            let mut parts = text.split_whitespace();
             let Some(binary) = parts.next() else {
-                status.set_text("enter an engine command");
                 return;
             };
             let args: Vec<&str> = parts.collect();
@@ -942,7 +964,6 @@ fn wire_move_list(app: &Rc<App>) {
 /// The widgets the tournament tab wires together.
 struct TournamentWidgets<'a> {
     entry: &'a gtk::Entry,
-    engine_entry: &'a gtk::Entry,
     create: &'a gtk::Button,
     run_button: &'a gtk::Button,
     cancel: &'a gtk::Button,
@@ -953,7 +974,6 @@ struct TournamentWidgets<'a> {
 fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
     let TournamentWidgets {
         entry,
-        engine_entry,
         create,
         run_button,
         cancel,
@@ -964,7 +984,6 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
     {
         let app = app.clone();
         let entry = entry.clone();
-        let engine_entry = engine_entry.clone();
         let label = label.clone();
         let run_button = run_button.clone();
         let players = players.clone();
@@ -997,12 +1016,8 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
             }
             label.set_text(&lines.join("\n"));
 
-            let engine = engine_entry.text().to_string();
-            if engine.trim().is_empty() {
-                app.status
-                    .set_text("enter an engine command for the computer players");
-                return;
-            }
+            // The engine is optional: an all-human tournament needs none.
+            let engine = app.engine_command.borrow().clone();
             let settings = crate::application::tournament_runner::GameSettings {
                 white: engine.clone(),
                 black: engine,

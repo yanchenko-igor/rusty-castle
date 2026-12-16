@@ -131,6 +131,14 @@ impl TournamentRun {
         let black_human = self.is_human(&pairing.black);
         let any_human = white_human || black_human;
 
+        // A computer participant needs an engine. Fail before the game starts
+        // rather than after the opening move.
+        if (!white_human || !black_human) && self.settings.white.trim().is_empty() {
+            return Err(Error::InvalidInput(
+                "a computer player needs an engine; configure one on the Engines page".into(),
+            ));
+        }
+
         // Vary the opening per pairing so a deterministic engine does not
         // replay the same game in every round. A game with a human starts
         // from the standard position so the human is never handed a move

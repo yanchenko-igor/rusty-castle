@@ -26,12 +26,13 @@ fn en05_default_settings_have_no_engine() {
 }
 
 #[test]
-fn en05_empty_engine_fails_the_game() {
+fn en05_empty_engine_is_rejected_before_the_game_starts() {
     let mut run = TournamentRun::new(tournament(), GameSettings::default());
-    run.start_next().expect("start");
-    // The first engine move cannot launch, so it reports an error.
-    let result = run.play_engine_move();
-    assert!(result.is_err(), "an empty engine command must fail");
+    // A computer game with no engine fails up front, not after the opening.
+    assert!(
+        run.start_next().is_err(),
+        "an empty engine command must fail"
+    );
 }
 
 #[test]
