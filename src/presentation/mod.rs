@@ -1,5 +1,11 @@
-//! GTK4 presentation: widgets project application state and submit intent.
+//! GTK4 presentation: a three-mode studio layout.
+//!
+//! The window is a left rail of destinations, a header with the mode's primary
+//! action, the board, a mode-specific context panel, and a move strip. Each
+//! mode owns its panel; nothing is stacked.
 
+pub mod board;
+pub mod helpers;
 pub mod pieces;
 
 use std::cell::RefCell;
@@ -14,14 +20,15 @@ use crate::adapters::engines::Protocol;
 use crate::application::Session;
 use crate::application::engine_session::EngineSession;
 
+use helpers::{ask_promotion, cycle_piece, format_duration, square_name};
+
 const APP_ID: &str = "local.forgejo.igor.RsBoard";
 
 type Shared = Rc<RefCell<Session>>;
 type EngineSlot = Rc<RefCell<Option<EngineSession>>>;
+type RunSlot = Rc<RefCell<Option<crate::application::tournament_run::TournamentRun>>>;
 
 pub fn run() -> gtk::glib::ExitCode {
-    // A unique application id lets GTK route a second launch to the running
-    // instance instead of starting another process.
     let app = Application::builder()
         .application_id(APP_ID)
         .flags(gtk::gio::ApplicationFlags::empty())
@@ -30,12 +37,141 @@ pub fn run() -> gtk::glib::ExitCode {
     app.run()
 }
 
+/// Shared state the views read and write.
+struct App {
+    session: Shared,
+    engine: EngineSlot,
+    run: RunSlot,
+    board: DrawingArea,
+    status: gtk::Label,
+    moves: ListBox,
+    entry: gtk::Entry,
+    /// Guards against re-entrancy when rebuilding the move list.
+    updating: Rc<std::cell::Cell<bool>>,
+    /// The square the user picked, if any.
+    selected: Rc<RefCell<Option<usize>>>,
+    /// Edit mode: clicking a square cycles its piece.
+    edit: gtk::ToggleButton,
+    window: ApplicationWindow,
+}
+
+impl App {
+    /// Redraws everything that depends on session state.
+    fn refresh(&self) {
+        let (status_text, history, inspected) = {
+            let session = self.session.borrow();
+            (
+                session.status_text(),
+                session
+                    .history()
+                    .iter()
+                    .map(|record| record.san.clone())
+                    .collect::<Vec<_>>(),
+                session.inspected_index(),
+            )
+        };
+        self.status.set_text(&status_text);
+        self.updating.set(true);
+        rebuild_move_list(&self.moves, &history, inspected);
+        self.updating.set(false);
+        self.board.queue_draw();
+    }
+
+    /// Plays a move from the entry box or a board click.
+    fn play(&self, text: &str) {
+        // A tournament game takes the move first.
+        if self.run.borrow().is_some() {
+            let result = {
+                let mut slot = self.run.borrow_mut();
+                slot.as_mut().expect("checked").play_human_move(text)
+            };
+            match result {
+                Ok(()) => {
+                    self.entry.set_text("");
+                    sync_run(&self.run, &self.session);
+                    self.refresh();
+                    self.status.set_text("your move played — engine thinking");
+                    advance_run(&self.run, &self.session, &self.board, &self.status);
+                }
+                Err(error) => self.status.set_text(&format!("{error}")),
+            }
+            return;
+        }
+
+        let result = {
+            let mut session = self.session.borrow_mut();
+            if session.variant().is_some() {
+                session.play_variant_move(text)
+            } else if session.inspected_index().is_some() {
+                session.play_variation_move(text)
+            } else {
+                session
+                    .play_coordinate_move(text)
+                    .or_else(|_| session.play_san_move(text))
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.entry.set_text("");
+                self.refresh();
+                self.ask_engine();
+            }
+            Err(error) => self.status.set_text(&format!("{error}")),
+        }
+    }
+
+    /// Asks the configured engine for a reply to the current position.
+    fn ask_engine(&self) {
+        let mut slot = self.engine.borrow_mut();
+        let Some(engine) = slot.as_mut() else {
+            return;
+        };
+        let position = self.session.borrow().accepted_position().clone();
+        if let Err(error) = engine.request_move(&position) {
+            self.status.set_text(&format!("engine: {error}"));
+            return;
+        }
+        drop(slot);
+
+        let engine = self.engine.clone();
+        let session = self.session.clone();
+        let board = self.board.clone();
+        let status = self.status.clone();
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+            let result = {
+                let slot = engine.borrow();
+                slot.as_ref().and_then(|engine| engine.poll_move())
+            };
+            match result {
+                Some(Ok(mv)) => {
+                    let applied = session.borrow_mut().play_coordinate_move(&mv);
+                    match applied {
+                        Ok(()) => board.queue_draw(),
+                        Err(error) => {
+                            status.set_text(&format!("engine move {mv} rejected: {error}"))
+                        }
+                    }
+                    gtk::glib::ControlFlow::Break
+                }
+                Some(Err(error)) => {
+                    engine.borrow_mut().take();
+                    status.set_text(&format!("engine stopped: {error}"));
+                    gtk::glib::ControlFlow::Break
+                }
+                None => gtk::glib::ControlFlow::Continue,
+            }
+        });
+    }
+}
+
 fn build_ui(app: &Application) {
     let session: Shared = Rc::new(RefCell::new(Session::default()));
+    let engine: EngineSlot = Rc::new(RefCell::new(None));
+    let run: RunSlot = Rc::new(RefCell::new(None));
 
     let board = DrawingArea::builder()
-        .content_width(480)
-        .content_height(480)
+        .content_width(560)
+        .content_height(560)
         .hexpand(true)
         .vexpand(true)
         .build();
@@ -43,10 +179,7 @@ fn build_ui(app: &Application) {
     let status = gtk::Label::new(Some(&session.borrow().status_text()));
     status.set_xalign(0.0);
     status.set_selectable(true);
-
-    let clock_label = gtk::Label::new(Some(""));
-    clock_label.set_xalign(0.0);
-    clock_label.add_css_class("monospace");
+    status.add_css_class("monospace");
 
     let moves = ListBox::new();
     moves.set_selection_mode(gtk::SelectionMode::Single);
@@ -55,760 +188,148 @@ fn build_ui(app: &Application) {
         .placeholder_text("Move (e2e4 or Nf3)")
         .build();
 
-    let engine_slot: EngineSlot = Rc::new(RefCell::new(None));
-
-    // Guards against re-entrancy: rebuilding the move list selects a row,
-    // which emits `row-selected`, which would refresh and rebuild again.
-    let updating = Rc::new(std::cell::Cell::new(false));
-
-    let refresh = {
-        let session = session.clone();
-        let board = board.clone();
-        let status = status.clone();
-        let moves = moves.clone();
-        let updating = updating.clone();
-        Rc::new(move || {
-            // Snapshot state, then release the borrow before touching widgets.
-            let (status_text, history, inspected) = {
-                let session = session.borrow();
-                (
-                    session.status_text(),
-                    session
-                        .history()
-                        .iter()
-                        .map(|record| record.san.clone())
-                        .collect::<Vec<_>>(),
-                    session.inspected_index(),
-                )
-            };
-            status.set_text(&status_text);
-            updating.set(true);
-            rebuild_move_list(&moves, &history, inspected);
-            updating.set(false);
-            board.queue_draw();
-        })
-    };
-
-    // After a human move, ask the engine to reply.
-    let ask_engine = {
-        let session = session.clone();
-        let engine_slot = engine_slot.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        Rc::new(move || {
-            let mut slot = engine_slot.borrow_mut();
-            let Some(engine) = slot.as_mut() else {
-                return;
-            };
-            let position = session.borrow().accepted_position().clone();
-            if let Err(error) = engine.request_move(&position) {
-                status.set_text(&format!("engine: {error}"));
-                return;
-            }
-            let engine_slot = engine_slot.clone();
-            let session = session.clone();
-            let refresh = refresh.clone();
-            let status = status.clone();
-            gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-                let result = {
-                    let slot = engine_slot.borrow();
-                    slot.as_ref().and_then(|engine| engine.poll_move())
-                };
-                match result {
-                    Some(Ok(mv)) => {
-                        // The engine's move is applied only if it is legal.
-                        // A rejected move leaves the accepted game untouched.
-                        let applied = session.borrow_mut().play_coordinate_move(&mv);
-                        match applied {
-                            Ok(()) => refresh(),
-                            Err(error) => {
-                                status.set_text(&format!("engine move {mv} rejected: {error}"))
-                            }
-                        }
-                        gtk::glib::ControlFlow::Break
-                    }
-                    Some(Err(error)) => {
-                        // A failed or rejecting engine is no longer active.
-                        engine_slot.borrow_mut().take();
-                        status.set_text(&format!("engine stopped: {error}"));
-                        gtk::glib::ControlFlow::Break
-                    }
-                    None => gtk::glib::ControlFlow::Continue,
-                }
-            });
-        })
-    };
-
-    // The running tournament, if any. It owns the game, progress, and engines.
-    let run: Rc<RefCell<Option<crate::application::tournament_run::TournamentRun>>> =
-        Rc::new(RefCell::new(None));
-
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        let ask_engine = ask_engine.clone();
-        let run = run.clone();
-        entry.connect_activate(move |entry| {
-            let text = entry.text().to_string();
-
-            // A human tournament move goes to the tournament game, not the
-            // session's own game.
-            if run.borrow().is_some() {
-                let result = {
-                    let mut slot = run.borrow_mut();
-                    let run = slot.as_mut().expect("checked");
-                    run.play_human_move(&text)
-                };
-                match result {
-                    Ok(()) => {
-                        entry.set_text("");
-                        sync_run(&run, &session);
-                        refresh();
-                        status.set_text("your move played — engine thinking");
-                        advance_run(&run, &session, &refresh, &status);
-                    }
-                    Err(error) => status.set_text(&format!("{error}")),
-                }
-                return;
-            }
-
-            let result = {
-                let mut session = session.borrow_mut();
-                // While inspecting history, a move starts a variation.
-                if session.variant().is_some() {
-                    session.play_variant_move(&text)
-                } else if session.inspected_index().is_some() {
-                    session.play_variation_move(&text)
-                } else {
-                    session
-                        .play_coordinate_move(&text)
-                        .or_else(|_| session.play_san_move(&text))
-                }
-            };
-            match result {
-                Ok(()) => {
-                    entry.set_text("");
-                    refresh();
-                    ask_engine();
-                }
-                Err(error) => status.set_text(&format!("{error}")),
-            }
-        });
-    }
-
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let updating = updating.clone();
-        moves.connect_row_selected(move |_, row| {
-            // Ignore selections made by our own list rebuild.
-            if updating.get() {
-                return;
-            }
-            let Some(row) = row else { return };
-            let ply = row.index() as usize;
-            // Release the borrow before refreshing: refresh rebuilds the list
-            // and re-selects a row, which re-enters this handler.
-            let changed = session.borrow_mut().inspect_ply(ply).is_ok();
-            if changed {
-                refresh();
-            }
-        });
-    }
-
-    // Shared selection state: the click handler sets it, the draw func reads it.
-    let selected: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
-
-    {
-        let session = session.clone();
-        let selected = selected.clone();
-        board.set_draw_func(move |_, cr, width, height| {
-            let selected = *selected.borrow();
-            draw_board(cr, width, height, &session.borrow(), selected);
-        });
-    }
-
-    // Variant selector: only variants with complete rules are listed.
-    let variant_names: Vec<&str> = crate::domain::variants::PROFILES
-        .iter()
-        .map(|profile| profile.name)
-        .collect();
-    let variant_dropdown = gtk::DropDown::from_strings(&variant_names);
-    variant_dropdown.set_selected(0);
-
-    let nav = gtk::Box::new(Orientation::Horizontal, 4);
-    for (label, action) in [("|<", 0u8), ("<", 1), (">", 2), (">|", 3)] {
-        let button = gtk::Button::with_label(label);
-        let session = session.clone();
-        let refresh = refresh.clone();
-        button.connect_clicked(move |_| {
-            let result = {
-                let mut session = session.borrow_mut();
-                match action {
-                    0 => session.to_start(),
-                    1 => session.step_back(),
-                    2 => session.step_forward(),
-                    _ => session.to_end(),
-                }
-            };
-            if result.is_ok() {
-                refresh();
-            }
-        });
-        nav.append(&button);
-    }
-
-    let revert_button = gtk::Button::with_label("Revert");
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        revert_button.connect_clicked(move |_| {
-            let result = session.borrow_mut().revert_variation();
-            match result {
-                Ok(()) => refresh(),
-                Err(error) => status.set_text(&format!("{error}")),
-            }
-        });
-    }
-    nav.append(&revert_button);
-
-    let restart_button = gtk::Button::with_label("Restart");
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        let variant_dropdown = variant_dropdown.clone();
-        let run = run.clone();
-        restart_button.connect_clicked(move |_| {
-            // Leaving a tournament: cancel it and return to a normal game.
-            let was_tournament = run.borrow_mut().take().is_some();
-            if was_tournament {
-                session.borrow_mut().new_game();
-                status.set_text("left the tournament — new game");
-            } else {
-                session.borrow_mut().restart();
-                status.set_text("game restarted");
-            }
-            sync_variant_dropdown(&variant_dropdown, &session.borrow());
-            refresh();
-        });
-    }
-    nav.append(&restart_button);
-
-    let new_button = gtk::Button::with_label("New");
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        let variant_dropdown = variant_dropdown.clone();
-        let run = run.clone();
-        new_button.connect_clicked(move |_| {
-            // Leaving a tournament: cancel it so normal play resumes.
-            run.borrow_mut().take();
-            session.borrow_mut().new_game();
-            sync_variant_dropdown(&variant_dropdown, &session.borrow());
-            refresh();
-            status.set_text("new game");
-        });
-    }
-    nav.append(&new_button);
-
-    let move_scroll = ScrolledWindow::builder()
-        .child(&moves)
-        .vexpand(true)
-        .min_content_height(120)
-        .build();
-
-    let file_bar = gtk::Box::new(Orientation::Horizontal, 4);
-    let open_button = gtk::Button::with_label("Open PGN");
-    let save_button = gtk::Button::with_label("Save PGN");
-    let edit_button = gtk::ToggleButton::with_label("Edit");
-    file_bar.append(&open_button);
-    file_bar.append(&save_button);
-    file_bar.append(&edit_button);
-
-    let engine_bar = gtk::Box::new(Orientation::Horizontal, 4);
-    let engine_entry = gtk::Entry::builder()
-        .placeholder_text("Engine command")
-        .hexpand(true)
-        .build();
-    let engine_button = gtk::Button::with_label("Start UCI");
-    engine_bar.append(&engine_entry);
-    engine_bar.append(&engine_button);
-
-    {
-        let engine_slot = engine_slot.clone();
-        let status = status.clone();
-        let engine_entry = engine_entry.clone();
-        engine_button.connect_clicked(move |_| {
-            let program = engine_entry.text().to_string();
-            if program.trim().is_empty() {
-                status.set_text("enter an engine command");
-                return;
-            }
-            let mut parts = program.split_whitespace();
-            let Some(binary) = parts.next() else { return };
-            let args: Vec<&str> = parts.collect();
-            match EngineSession::launch(binary, &args, Protocol::Uci) {
-                Ok(engine) => {
-                    *engine_slot.borrow_mut() = Some(engine);
-                    status.set_text(&format!("engine started: {binary}"));
-                }
-                Err(error) => status.set_text(&format!("engine: {error}")),
-            }
-        });
-    }
-
-    let clock_bar = gtk::Box::new(Orientation::Horizontal, 4);
-    let clock_button = gtk::Button::with_label("Start 5+0");
-    clock_bar.append(&clock_button);
-
-    // Analysis panel: score, depth, and the principal variation.
-    let analysis_label = gtk::Label::new(Some(""));
-    analysis_label.set_xalign(0.0);
-    analysis_label.set_wrap(true);
-    analysis_label.set_selectable(true);
-    analysis_label.add_css_class("monospace");
-
-    let analysis_bar = gtk::Box::new(Orientation::Horizontal, 4);
-    let analyse_button = gtk::Button::with_label("Analyse");
-    analysis_bar.append(&analyse_button);
-
-    // Annotation controls for the inspected ply.
-    let annotation_bar = gtk::Box::new(Orientation::Horizontal, 4);
-    let comment_entry = gtk::Entry::builder()
-        .placeholder_text("Comment")
-        .hexpand(true)
-        .build();
-    let comment_button = gtk::Button::with_label("Set");
-    annotation_bar.append(&comment_entry);
-    annotation_bar.append(&comment_button);
-
-    // Game selector for multi-game collections.
-    let games_dropdown = gtk::DropDown::from_strings(&["(no collection)"]);
-    games_dropdown.set_sensitive(false);
-
-    // Tournament panel: create a round-robin from comma-separated names.
-    let tournament_bar = gtk::Box::new(Orientation::Horizontal, 4);
-    let tournament_entry = gtk::Entry::builder()
-        .placeholder_text("Players: A, B, C")
-        .hexpand(true)
-        .build();
-    let tournament_button = gtk::Button::with_label("Tournament");
-    let run_tournament_button = gtk::Button::with_label("Run");
-    run_tournament_button.set_sensitive(false);
-    let human_toggle = gtk::ToggleButton::with_label("I play");
-    human_toggle.set_tooltip_text(Some("Play one side yourself instead of engine vs engine"));
-    let cancel_tournament_button = gtk::Button::with_label("Cancel");
-    cancel_tournament_button
-        .set_tooltip_text(Some("Leave the tournament and return to normal play"));
-    tournament_bar.append(&tournament_entry);
-    tournament_bar.append(&tournament_button);
-    tournament_bar.append(&run_tournament_button);
-    tournament_bar.append(&human_toggle);
-    tournament_bar.append(&cancel_tournament_button);
-
-    let tournament_label = gtk::Label::new(Some(""));
-    tournament_label.set_xalign(0.0);
-    tournament_label.set_wrap(true);
-    tournament_label.set_selectable(true);
-    tournament_label.add_css_class("monospace");
-
-    let side = gtk::Box::new(Orientation::Vertical, 6);
-    side.set_width_request(220);
-    side.append(&file_bar);
-    side.append(&engine_bar);
-    side.append(&clock_bar);
-    side.append(&analysis_bar);
-    side.append(&analysis_label);
-    side.append(&annotation_bar);
-    side.append(&variant_dropdown);
-    side.append(&games_dropdown);
-    side.append(&tournament_bar);
-    side.append(&tournament_label);
-    side.append(&nav);
-    side.append(&move_scroll);
-
-    let main_row = gtk::Box::new(Orientation::Horizontal, 12);
-    main_row.append(&board);
-    main_row.append(&side);
-
-    let content = gtk::Box::new(Orientation::Vertical, 8);
-    content.set_margin_top(12);
-    content.set_margin_bottom(12);
-    content.set_margin_start(12);
-    content.set_margin_end(12);
-    content.append(&main_row);
-    content.append(&status);
-    content.append(&clock_label);
-    content.append(&entry);
-
-    let prefs_path = crate::adapters::preferences::default_path();
-    let prefs = crate::adapters::preferences::Preferences::load(&prefs_path).unwrap_or_default();
-    let width = prefs
-        .get("window.width")
-        .and_then(|value| value.parse::<i32>().ok())
-        .unwrap_or(820);
-    let height = prefs
-        .get("window.height")
-        .and_then(|value| value.parse::<i32>().ok())
-        .unwrap_or(680);
-
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("rs-board")
-        .default_width(width)
-        .default_height(height)
-        .child(&content)
+        .title("Chess Studio")
+        .default_width(1180)
+        .default_height(820)
         .build();
 
-    // Persist the window size when it closes.
-    {
-        let prefs_path = prefs_path.clone();
-        window.connect_close_request(move |window| {
-            let mut prefs =
-                crate::adapters::preferences::Preferences::load(&prefs_path).unwrap_or_default();
-            prefs.set("window.width", &window.default_width().to_string());
-            prefs.set("window.height", &window.default_height().to_string());
-            let _ = prefs.save(&prefs_path);
-            gtk::glib::Propagation::Proceed
-        });
-    }
+    let edit = gtk::ToggleButton::with_label("Edit");
 
-    // Shared collection state for multi-game PGN files.
-    let collection: Rc<RefCell<Option<crate::application::collection::Collection>>> =
-        Rc::new(RefCell::new(None));
+    let app_state = Rc::new(App {
+        session,
+        engine,
+        run,
+        board,
+        status,
+        moves,
+        entry,
+        updating: Rc::new(std::cell::Cell::new(false)),
+        selected: Rc::new(RefCell::new(None)),
+        edit,
+        window: window.clone(),
+    });
 
-    // Creating a tournament schedules it and shows the pairings.
-    {
-        let tournament_entry = tournament_entry.clone();
-        let tournament_label = tournament_label.clone();
-        let status = status.clone();
-        let run = run.clone();
-        let run_tournament_button = run_tournament_button.clone();
-        tournament_button.connect_clicked(move |_| {
-            let text = tournament_entry.text().to_string();
-            let participants: Vec<String> = text
-                .split(',')
-                .map(|name| name.trim().to_owned())
-                .filter(|name| !name.is_empty())
-                .collect();
-            let tournament = match crate::application::tournament::Tournament::new(
-                "Tournament",
-                participants,
-                crate::application::tournament::Format::RoundRobin,
-            ) {
-                Ok(tournament) => tournament,
-                Err(error) => {
-                    status.set_text(&format!("{error}"));
-                    return;
-                }
-            };
-            let schedule = tournament.schedule();
-            let mut lines = vec![format!("{} games scheduled", schedule.len())];
-            for pairing in schedule.iter().take(8) {
-                lines.push(format!(
-                    "{}: {} - {}",
-                    pairing.round, pairing.white, pairing.black
-                ));
-            }
-            if schedule.len() > 8 {
-                lines.push(format!("... and {} more", schedule.len() - 8));
-            }
-            tournament_label.set_text(&lines.join("\n"));
-            status.set_text("tournament created — press Run to play the first game");
-            *run.borrow_mut() = Some(crate::application::tournament_run::TournamentRun::new(
-                tournament,
-                crate::application::tournament_runner::GameSettings::default(),
-            ));
-            run_tournament_button.set_sensitive(true);
-        });
-    }
+    // ---- Layout -----------------------------------------------------------
+    // One board and one move strip; only the context panel changes with mode.
+    // A widget can have a single parent, so the board is not duplicated.
+    let panel_stack = gtk::Stack::new();
+    panel_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+    panel_stack.add_named(&build_play_panel(&app_state), Some("play"));
+    panel_stack.add_named(&build_analyze_panel(&app_state), Some("analyze"));
+    panel_stack.add_named(&build_engines_panel(&app_state), Some("engines"));
 
-    // Cancelling a tournament returns to normal play.
-    {
-        let run = run.clone();
-        let tournament_label = tournament_label.clone();
-        let status = status.clone();
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let variant_dropdown = variant_dropdown.clone();
-        let run_tournament_button = run_tournament_button.clone();
-        cancel_tournament_button.connect_clicked(move |_| {
-            // One call stops the game, releases engines, and clears state.
-            run.borrow_mut().take();
-            tournament_label.set_text("");
-            run_tournament_button.set_sensitive(false);
+    let view = gtk::Box::new(Orientation::Vertical, 0);
+    view.append(&board_and_panel(&app_state.board, &panel_stack));
+    view.append(&build_move_strip(&app_state));
 
-            session.borrow_mut().new_game();
-            sync_variant_dropdown(&variant_dropdown, &session.borrow());
-            refresh();
-            status.set_text("tournament cancelled");
-        });
-    }
+    let rail = gtk::Box::new(Orientation::Vertical, 6);
+    rail.set_width_request(72);
+    rail.set_margin_top(12);
+    rail.set_margin_bottom(12);
 
-    // Running the tournament plays the next unplayed game, one at a time.
-    {
-        let run = run.clone();
-        let status = status.clone();
-        let engine_entry = engine_entry.clone();
-        let run_button = run_tournament_button.clone();
-        let run_button_for_handler = run_button.clone();
-        let session_for_run = session.clone();
-        let refresh_for_run = refresh.clone();
-        let human_toggle = human_toggle.clone();
-        run_button.connect_clicked(move |_| {
-            let run_button = run_button_for_handler.clone();
-            let engine = engine_entry.text().to_string();
-            if engine.trim().is_empty() {
-                status.set_text("enter an engine command first");
-                return;
-            }
+    let mark = gtk::Label::new(Some("\u{265E}"));
+    mark.add_css_class("title-1");
+    mark.set_margin_bottom(14);
+    rail.append(&mark);
 
-            // Start the next game, if there is one.
-            let started = {
-                let mut slot = run.borrow_mut();
-                let Some(run) = slot.as_mut() else {
-                    status.set_text("create a tournament first");
-                    return;
-                };
-                run.start_next(human_toggle.is_active())
-            };
-            let position = match started {
-                Ok(Some(position)) => position,
-                Ok(None) => {
-                    status.set_text("tournament complete");
-                    run_button.set_sensitive(false);
-                    return;
-                }
-                Err(error) => {
-                    status.set_text(&format!("{error}"));
-                    return;
-                }
-            };
-
-            session_for_run.borrow_mut().start_external_game(position);
-            refresh_for_run();
-
-            let pairing = run
-                .borrow()
-                .as_ref()
-                .and_then(|run| run.current_pairing().cloned());
-            let label = pairing
-                .map(|pairing| format!("{} - {}", pairing.white, pairing.black))
-                .unwrap_or_default();
-
-            if human_toggle.is_active() {
-                status.set_text(&format!("your game vs {label} — make your move"));
-                return;
-            }
-
-            status.set_text(&format!("playing {label}"));
-            run_button.set_sensitive(false);
-            advance_run(&run, &session_for_run, &refresh_for_run, &status);
-        });
-    }
-
-    // Selecting a variant starts a fresh game in it.
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        variant_dropdown.connect_selected_notify(move |dropdown| {
-            let index = dropdown.selected() as usize;
-            let Some(profile) = crate::domain::variants::PROFILES.get(index) else {
-                return;
-            };
-            session.borrow_mut().new_variant_game(profile.variant);
-            refresh();
-            status.set_text(&format!("new {} game", profile.name));
-        });
-    }
-
-    // Switching games in the dropdown loads that game into the session.
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        let collection = collection.clone();
-        games_dropdown.connect_selected_notify(move |dropdown| {
-            let index = dropdown.selected() as usize;
-            let games = collection.borrow();
-            let Some(collection) = games.as_ref() else {
-                return;
-            };
-            let Some(game) = collection.get(index) else {
-                return;
-            };
-            let mut session = session.borrow_mut();
-            match session.load_game(game) {
-                Ok(()) => {
-                    drop(session);
-                    refresh();
-                    status.set_text(&format!("game {} of {}", index + 1, collection.len()));
-                }
-                Err(error) => status.set_text(&format!("{error}")),
+    let mut group: Option<gtk::ToggleButton> = None;
+    for (name, label) in [
+        ("play", "Play"),
+        ("analyze", "Analyze"),
+        ("engines", "Engines"),
+    ] {
+        let button = gtk::ToggleButton::with_label(label);
+        button.set_width_request(60);
+        if let Some(previous) = &group {
+            button.set_group(Some(previous));
+        } else {
+            group = Some(button.clone());
+            button.set_active(true);
+        }
+        let panel_stack = panel_stack.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                panel_stack.set_visible_child_name(name);
             }
         });
+        rail.append(&button);
     }
 
-    // The click handler needs the window for the promotion dialog, so it is
-    // wired after the window exists.
+    let root = gtk::Box::new(Orientation::Horizontal, 0);
+    root.append(&rail);
+    root.append(&view);
+    app_state.window.set_child(Some(&root));
+
+    wire_board(&app_state);
+    wire_entry(&app_state);
+    wire_keys(&app_state);
+    wire_move_list(&app_state);
+
+    app_state.refresh();
+    app_state.window.present();
+}
+
+/// A board plus a context panel, the shape every mode shares.
+fn board_and_panel(board: &DrawingArea, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let board_area = gtk::Box::new(Orientation::Vertical, 0);
+    board_area.set_hexpand(true);
+    board_area.set_vexpand(true);
+    board_area.set_halign(gtk::Align::Center);
+    board_area.set_valign(gtk::Align::Center);
+    board_area.append(board);
+
+    let row = gtk::Box::new(Orientation::Horizontal, 20);
+    row.set_hexpand(true);
+    row.set_vexpand(true);
+    row.set_margin_top(16);
+    row.set_margin_bottom(16);
+    row.set_margin_start(16);
+    row.set_margin_end(16);
+    row.append(&board_area);
+    row.append(panel);
+    row
+}
+
+/// Play: clocks, variant, tournament, and engine controls.
+fn build_play_panel(app: &Rc<App>) -> gtk::Box {
+    let panel = gtk::Box::new(Orientation::Vertical, 10);
+    panel.set_width_request(300);
+
+    let title = gtk::Label::new(Some("Play"));
+    title.set_xalign(0.0);
+    title.add_css_class("title-2");
+    panel.append(&title);
+
+    // Clock controls.
+    let clock_row = gtk::Box::new(Orientation::Horizontal, 6);
+    let clock_button = gtk::Button::with_label("Start 5+0");
+    let clock_label = gtk::Label::new(Some(""));
+    clock_label.add_css_class("monospace");
+    clock_row.append(&clock_button);
+    clock_row.append(&clock_label);
+    panel.append(&clock_row);
+
     {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        let board_for_click = board.clone();
-        let ask_engine = ask_engine.clone();
-        let window_for_click = window.clone();
-        let selected = selected.clone();
-        let edit_button = edit_button.clone();
-        let run = run.clone();
-        let click = gtk::GestureClick::new();
-        click.connect_pressed(move |_, _, x, y| {
-            let width = board_for_click.width() as f64;
-            let height = board_for_click.height() as f64;
-            let size = width.min(height);
-            if size <= 0.0 {
-                return;
-            }
-            let cell = size / 8.0;
-            let file = (x / cell).floor() as i64;
-            let rank = (y / cell).floor() as i64;
-            if !(0..8).contains(&file) || !(0..8).contains(&rank) {
-                return;
-            }
-            let index = (rank * 8 + file) as usize;
-
-            // In edit mode, clicking cycles the square through pieces.
-            if edit_button.is_active() {
-                let current = session.borrow().accepted_position().squares()[index];
-                let next = cycle_piece(current);
-                let result = session.borrow_mut().edit_square(index, next);
-                match result {
-                    Ok(()) => refresh(),
-                    Err(error) => status.set_text(&format!("{error}")),
-                }
-                return;
-            }
-
-            let from = {
-                let mut selected = selected.borrow_mut();
-                match *selected {
-                    None => {
-                        *selected = Some(index);
-                        drop(selected);
-                        board_for_click.queue_draw();
-                        return;
-                    }
-                    Some(from) => {
-                        *selected = None;
-                        from
-                    }
-                }
-            };
-
-            // A promotion needs a piece choice before the move is played.
-            let promotion = session.borrow().is_promotion(from, index);
-            let suffix = if promotion {
-                match ask_promotion(&window_for_click) {
-                    Some(piece) => piece,
-                    None => return,
-                }
-            } else {
-                ""
-            };
-
-            let text = square_name(from) + &square_name(index) + suffix;
-
-            // A human tournament move goes to the tournament game.
-            if run.borrow().is_some() {
-                let result = {
-                    let mut slot = run.borrow_mut();
-                    let run = slot.as_mut().expect("checked");
-                    run.play_human_move(&text)
-                };
-                match result {
-                    Ok(()) => {
-                        sync_run(&run, &session);
-                        refresh();
-                        status.set_text("your move played — engine thinking");
-                        advance_run(&run, &session, &refresh, &status);
-                    }
-                    Err(error) => status.set_text(&format!("{error}")),
-                }
-                return;
-            }
-
-            let result = {
-                let mut session = session.borrow_mut();
-                if session.variant().is_some() {
-                    session.play_variant_move(&text)
-                } else if session.inspected_index().is_some() {
-                    session.play_variation_move(&text)
-                } else {
-                    session
-                        .play_coordinate_move(&text)
-                        .or_else(|_| session.play_san_move(&text))
-                }
-            };
-            match result {
-                Ok(()) => {
-                    refresh();
-                    ask_engine();
-                }
-                Err(error) => status.set_text(&format!("{error}")),
-            }
-        });
-        board.add_controller(click);
-    }
-
-    // Keyboard navigation: arrows step through the game, Home/End jump.
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let keys = gtk::EventControllerKey::new();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let result = {
-                let mut session = session.borrow_mut();
-                match key {
-                    gtk::gdk::Key::Left => session.step_back(),
-                    gtk::gdk::Key::Right => session.step_forward(),
-                    gtk::gdk::Key::Home => session.to_start(),
-                    gtk::gdk::Key::End => session.to_end(),
-                    _ => return gtk::glib::Propagation::Proceed,
-                }
-            };
-            if result.is_ok() {
-                refresh();
-            }
-            gtk::glib::Propagation::Stop
-        });
-        window.add_controller(keys);
-    }
-
-    // Clock: start a 5+0 game and tick it once per second.
-    {
-        let session_for_button = session.clone();
-        let status_for_button = status.clone();
+        let session = app.session.clone();
+        let status = app.status.clone();
+        let clock_label = clock_label.clone();
         clock_button.connect_clicked(move |_| {
-            session_for_button.borrow_mut().start_clock(
-                crate::application::clock::TimeControl::Incremental {
+            session
+                .borrow_mut()
+                .start_clock(crate::application::clock::TimeControl::Incremental {
                     base: std::time::Duration::from_secs(300),
                     increment: std::time::Duration::ZERO,
-                },
-            );
-            if let Some(clock) = session_for_button.borrow_mut().clock_mut() {
+                });
+            if let Some(clock) = session.borrow_mut().clock_mut() {
                 clock.start();
             }
-            status_for_button.set_text("clock started");
+            status.set_text("clock started");
         });
 
-        let session = session.clone();
-        let clock_label = clock_label.clone();
-        let status = status.clone();
+        let session = app.session.clone();
+        let status = app.status.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
             let mut session = session.borrow_mut();
             if session.clock().is_none() {
@@ -817,7 +338,6 @@ fn build_ui(app: &Application) {
             if !session.clock().is_some_and(|clock| clock.is_running()) {
                 return gtk::glib::ControlFlow::Continue;
             }
-            // A finished game has no side on the move; stop ticking.
             if session.is_game_over() {
                 if let Some(clock) = session.clock_mut() {
                     clock.pause();
@@ -836,7 +356,7 @@ fn build_ui(app: &Application) {
             let black = format_duration(clock.remaining(crate::application::clock::Side::Black));
             let turn = clock.turn();
             drop(session);
-            clock_label.set_text(&format!("White {white}   Black {black}   ({turn:?})"));
+            clock_label.set_text(&format!("{white}  ·  {black}  ({turn:?})"));
             if let Err(error) = result {
                 status.set_text(&format!("{error}"));
             }
@@ -844,50 +364,162 @@ fn build_ui(app: &Application) {
         });
     }
 
-    // Analysis: ask the engine about the inspected position.
+    // Variant selection.
+    let variant_names: Vec<&str> = crate::domain::variants::PROFILES
+        .iter()
+        .map(|profile| profile.name)
+        .collect();
+    let variant_dropdown = gtk::DropDown::from_strings(&variant_names);
+    variant_dropdown.set_selected(0);
+    panel.append(&variant_dropdown);
     {
-        let session = session.clone();
-        let engine_slot = engine_slot.clone();
-        let analysis_label = analysis_label.clone();
-        let status = status.clone();
+        let session = app.session.clone();
+        let status = app.status.clone();
+        let board = app.board.clone();
+        variant_dropdown.connect_selected_notify(move |dropdown| {
+            let index = dropdown.selected() as usize;
+            let Some(profile) = crate::domain::variants::PROFILES.get(index) else {
+                return;
+            };
+            session.borrow_mut().new_variant_game(profile.variant);
+            board.queue_draw();
+            status.set_text(&format!("new {} game", profile.name));
+        });
+    }
+
+    // Tournament controls.
+    let tournament_entry = gtk::Entry::builder()
+        .placeholder_text("Players: A, B, C")
+        .build();
+    panel.append(&tournament_entry);
+
+    let tournament_row = gtk::Box::new(Orientation::Horizontal, 6);
+    let tournament_button = gtk::Button::with_label("Create");
+    let run_button = gtk::Button::with_label("Run");
+    run_button.set_sensitive(false);
+    let human_toggle = gtk::ToggleButton::with_label("I play");
+    let cancel_button = gtk::Button::with_label("Cancel");
+    tournament_row.append(&tournament_button);
+    tournament_row.append(&run_button);
+    tournament_row.append(&human_toggle);
+    tournament_row.append(&cancel_button);
+    panel.append(&tournament_row);
+
+    let tournament_label = gtk::Label::new(Some(""));
+    tournament_label.set_xalign(0.0);
+    tournament_label.set_wrap(true);
+    tournament_label.set_selectable(true);
+    tournament_label.add_css_class("monospace");
+    panel.append(&tournament_label);
+
+    wire_tournament(
+        app,
+        &tournament_entry,
+        &tournament_button,
+        &run_button,
+        &human_toggle,
+        &cancel_button,
+        &tournament_label,
+    );
+
+    // Engine command for play.
+    let engine_entry = gtk::Entry::builder()
+        .placeholder_text("Engine command")
+        .build();
+    panel.append(&engine_entry);
+    let engine_button = gtk::Button::with_label("Start engine");
+    panel.append(&engine_button);
+    {
+        let engine = app.engine.clone();
+        let status = app.status.clone();
+        engine_button.connect_clicked(move |_| {
+            let command = engine_entry.text().to_string();
+            let mut parts = command.split_whitespace();
+            let Some(binary) = parts.next() else {
+                status.set_text("enter an engine command");
+                return;
+            };
+            let args: Vec<&str> = parts.collect();
+            match EngineSession::launch(binary, &args, Protocol::Uci) {
+                Ok(session) => {
+                    *engine.borrow_mut() = Some(session);
+                    status.set_text(&format!("engine started: {binary}"));
+                }
+                Err(error) => status.set_text(&format!("engine: {error}")),
+            }
+        });
+    }
+
+    let spacer = gtk::Box::new(Orientation::Vertical, 0);
+    spacer.set_vexpand(true);
+    panel.append(&spacer);
+    panel
+}
+
+/// Analyze: engine output, import, and export.
+fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
+    let panel = gtk::Box::new(Orientation::Vertical, 10);
+    panel.set_width_request(300);
+
+    let title = gtk::Label::new(Some("Analyze"));
+    title.set_xalign(0.0);
+    title.add_css_class("title-2");
+    panel.append(&title);
+
+    let analyse_button = gtk::Button::with_label("Analyse position");
+    panel.append(&analyse_button);
+
+    let output = gtk::Label::new(Some(""));
+    output.set_xalign(0.0);
+    output.set_wrap(true);
+    output.set_selectable(true);
+    output.add_css_class("monospace");
+    panel.append(&output);
+
+    {
+        let session = app.session.clone();
+        let engine = app.engine.clone();
+        let status = app.status.clone();
         analyse_button.connect_clicked(move |_| {
             let position = session.borrow().inspected_position().clone();
             let fen = position.fen();
-            let mut slot = engine_slot.borrow_mut();
-            let Some(engine) = slot.as_mut() else {
-                status.set_text("start an engine first");
-                return;
-            };
-            if let Err(error) = engine.request_analysis(&position, 12) {
-                status.set_text(&format!("analysis: {error}"));
-                return;
+            {
+                let mut slot = engine.borrow_mut();
+                let Some(session_engine) = slot.as_mut() else {
+                    status.set_text("start an engine first");
+                    return;
+                };
+                if let Err(error) = session_engine.request_analysis(&position, 12) {
+                    status.set_text(&format!("analysis: {error}"));
+                    return;
+                }
             }
-            drop(slot);
 
-            let engine_slot = engine_slot.clone();
-            let analysis_label = analysis_label.clone();
-            let status = status.clone();
+            let engine = engine.clone();
             let session = session.clone();
+            let output = output.clone();
+            let status = status.clone();
             let mut analysis = crate::application::analysis::Analysis::default();
             gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
                 let finished = {
-                    let slot = engine_slot.borrow();
+                    let slot = engine.borrow();
                     match slot.as_ref() {
                         Some(engine) => engine.poll_analysis(&mut analysis),
                         None => true,
                     }
                 };
-                // Analysis is only shown while the inspected position is the
-                // one it was requested for.
                 let current = session.borrow().inspected_position().fen();
                 if crate::application::analysis::ensure_bound(&fen, &current).is_err() {
-                    analysis_label.set_text("");
+                    output.set_text("");
                     return gtk::glib::ControlFlow::Break;
                 }
                 if let Some(best) = analysis.best() {
                     let score = crate::application::analysis::format_score(best.score);
-                    let pv = best.moves.join(" ");
-                    analysis_label.set_text(&format!("depth {}  {score}\n{pv}", analysis.depth));
+                    output.set_text(&format!(
+                        "depth {}  {score}\n{}",
+                        analysis.depth,
+                        best.moves.join(" ")
+                    ));
                 }
                 if finished {
                     if analysis.is_empty() {
@@ -901,111 +533,203 @@ fn build_ui(app: &Application) {
         });
     }
 
-    // Annotation: attach a comment to the inspected ply.
-    {
-        let session = session.clone();
-        let annotations: Rc<RefCell<crate::application::annotation::Annotations>> = Rc::new(
-            RefCell::new(crate::application::annotation::Annotations::default()),
-        );
-        let comment_entry = comment_entry.clone();
-        let status = status.clone();
-        comment_button.connect_clicked(move |_| {
-            let text = comment_entry.text().to_string();
-            if text.trim().is_empty() {
-                return;
-            }
-            let ply = session.borrow().inspected_index().unwrap_or(0);
-            annotations.borrow_mut().set_comment(ply, &text);
-            comment_entry.set_text("");
-            status.set_text(&format!("comment set on ply {ply}"));
-        });
-    }
+    // Import and export live here, not on the main surface.
+    let file_row = gtk::Box::new(Orientation::Horizontal, 6);
+    let open_button = gtk::Button::with_label("Open PGN");
+    let save_button = gtk::Button::with_label("Save PGN");
+    file_row.append(&open_button);
+    file_row.append(&save_button);
+    panel.append(&file_row);
+    wire_files(app, &open_button, &save_button);
 
-    {
-        let session = session.clone();
-        let refresh = refresh.clone();
-        let status = status.clone();
-        let window = window.clone();
-        let games_dropdown = games_dropdown.clone();
-        let collection = collection.clone();
-        open_button.connect_clicked(move |_| {
-            let dialog = gtk::FileDialog::builder().title("Open PGN").build();
-            let session = session.clone();
-            let refresh = refresh.clone();
-            let status = status.clone();
-            let games_dropdown = games_dropdown.clone();
-            let collection = collection.clone();
-            dialog.open(Some(&window), gtk::gio::Cancellable::NONE, move |result| {
-                let Ok(file) = result else { return };
-                let Some(path) = file.path() else { return };
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => match crate::adapters::pgn::parse_pgn(&text) {
-                        Ok(games) => {
-                            let count = games.len();
-                            let labels: Vec<String> = games
-                                .iter()
-                                .enumerate()
-                                .map(|(index, game)| {
-                                    let white = game.tag("White").unwrap_or("?");
-                                    let black = game.tag("Black").unwrap_or("?");
-                                    format!("{}. {white} - {black}", index + 1)
-                                })
-                                .collect();
-                            let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-                            games_dropdown.set_model(Some(&gtk::StringList::new(&label_refs)));
-                            games_dropdown.set_sensitive(count > 1);
-                            games_dropdown.set_selected(0);
-                            *collection.borrow_mut() = Some(
-                                crate::application::collection::Collection::new(games.clone()),
-                            );
-
-                            let mut session = session.borrow_mut();
-                            if let Err(error) = session.load_game(&games[0]) {
-                                status.set_text(&format!("{error}"));
-                            } else {
-                                drop(session);
-                                refresh();
-                                if count > 1 {
-                                    status.set_text(&format!(
-                                        "loaded {count} games; showing the first"
-                                    ));
-                                }
-                            }
-                        }
-                        Err(error) => status.set_text(&format!("{error}")),
-                    },
-                    Err(error) => status.set_text(&format!("read failed: {error}")),
-                }
-            });
-        });
-    }
-
-    {
-        let session = session.clone();
-        let status = status.clone();
-        let window = window.clone();
-        save_button.connect_clicked(move |_| {
-            let dialog = gtk::FileDialog::builder()
-                .title("Save PGN")
-                .initial_name("game.pgn")
-                .build();
-            let session = session.clone();
-            let status = status.clone();
-            dialog.save(Some(&window), gtk::gio::Cancellable::NONE, move |result| {
-                let Ok(file) = result else { return };
-                let Some(path) = file.path() else { return };
-                let text = crate::adapters::pgn::write_pgn(&[session.borrow().to_game()]);
-                match std::fs::write(&path, text) {
-                    Ok(()) => status.set_text(&format!("saved {}", path.display())),
-                    Err(error) => status.set_text(&format!("write failed: {error}")),
-                }
-            });
-        });
-    }
-
-    window.present();
+    let spacer = gtk::Box::new(Orientation::Vertical, 0);
+    spacer.set_vexpand(true);
+    panel.append(&spacer);
+    panel
 }
 
+/// Engines: the engine list and how to add one.
+fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
+    let panel = gtk::Box::new(Orientation::Vertical, 10);
+    panel.set_width_request(300);
+
+    let title = gtk::Label::new(Some("Engines"));
+    title.set_xalign(0.0);
+    title.add_css_class("title-2");
+    panel.append(&title);
+
+    let current = gtk::Label::new(Some("No engine running"));
+    current.set_xalign(0.0);
+    current.set_wrap(true);
+    panel.append(&current);
+
+    let entry = gtk::Entry::builder()
+        .placeholder_text("Engine command")
+        .build();
+    panel.append(&entry);
+
+    let start = gtk::Button::with_label("Start engine");
+    panel.append(&start);
+    {
+        let engine = app.engine.clone();
+        let status = app.status.clone();
+        let current = current.clone();
+        start.connect_clicked(move |_| {
+            let command = entry.text().to_string();
+            let mut parts = command.split_whitespace();
+            let Some(binary) = parts.next() else {
+                status.set_text("enter an engine command");
+                return;
+            };
+            let args: Vec<&str> = parts.collect();
+            match EngineSession::launch(binary, &args, Protocol::Uci) {
+                Ok(session) => {
+                    *engine.borrow_mut() = Some(session);
+                    current.set_text(&format!("Running: {binary}"));
+                    status.set_text("engine started");
+                }
+                Err(error) => status.set_text(&format!("engine: {error}")),
+            }
+        });
+    }
+
+    let stop = gtk::Button::with_label("Stop engine");
+    panel.append(&stop);
+    {
+        let engine = app.engine.clone();
+        let status = app.status.clone();
+        let current = current.clone();
+        stop.connect_clicked(move |_| {
+            if let Some(engine) = engine.borrow_mut().take() {
+                let _ = engine.shutdown();
+                current.set_text("No engine running");
+                status.set_text("engine stopped");
+            }
+        });
+    }
+
+    let note = gtk::Label::new(Some(
+        "Engines run as separate processes and speak UCI over stdin and stdout.",
+    ));
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim-label");
+    panel.append(&note);
+
+    let spacer = gtk::Box::new(Orientation::Vertical, 0);
+    spacer.set_vexpand(true);
+    panel.append(&spacer);
+    panel
+}
+
+/// The move strip: navigation and the move list, always in the same place.
+fn build_move_strip(app: &Rc<App>) -> gtk::Box {
+    let strip = gtk::Box::new(Orientation::Vertical, 6);
+    strip.set_margin_start(16);
+    strip.set_margin_end(16);
+    strip.set_margin_bottom(12);
+
+    let nav = gtk::Box::new(Orientation::Horizontal, 4);
+    for (label, action) in [("|<", 0u8), ("<", 1), (">", 2), (">|", 3)] {
+        let button = gtk::Button::with_label(label);
+        let session = app.session.clone();
+        let board = app.board.clone();
+        let moves = app.moves.clone();
+        let updating = app.updating.clone();
+        button.connect_clicked(move |_| {
+            let result = {
+                let mut session = session.borrow_mut();
+                match action {
+                    0 => session.to_start(),
+                    1 => session.step_back(),
+                    2 => session.step_forward(),
+                    _ => session.to_end(),
+                }
+            };
+            if result.is_ok() {
+                let (history, inspected) = {
+                    let session = session.borrow();
+                    (
+                        session
+                            .history()
+                            .iter()
+                            .map(|record| record.san.clone())
+                            .collect::<Vec<_>>(),
+                        session.inspected_index(),
+                    )
+                };
+                updating.set(true);
+                rebuild_move_list(&moves, &history, inspected);
+                updating.set(false);
+                board.queue_draw();
+            }
+        });
+        nav.append(&button);
+    }
+
+    let revert = gtk::Button::with_label("Revert");
+    {
+        let session = app.session.clone();
+        let status = app.status.clone();
+        let board = app.board.clone();
+        revert.connect_clicked(move |_| match session.borrow_mut().revert_variation() {
+            Ok(()) => board.queue_draw(),
+            Err(error) => status.set_text(&format!("{error}")),
+        });
+    }
+    nav.append(&revert);
+
+    let restart = gtk::Button::with_label("Restart");
+    {
+        let session = app.session.clone();
+        let run = app.run.clone();
+        let board = app.board.clone();
+        let status = app.status.clone();
+        restart.connect_clicked(move |_| {
+            let was_tournament = run.borrow_mut().take().is_some();
+            if was_tournament {
+                session.borrow_mut().new_game();
+                status.set_text("left the tournament — new game");
+            } else {
+                session.borrow_mut().restart();
+                status.set_text("game restarted");
+            }
+            board.queue_draw();
+        });
+    }
+    nav.append(&restart);
+
+    let new_game = gtk::Button::with_label("New");
+    {
+        let session = app.session.clone();
+        let run = app.run.clone();
+        let board = app.board.clone();
+        let status = app.status.clone();
+        new_game.connect_clicked(move |_| {
+            run.borrow_mut().take();
+            session.borrow_mut().new_game();
+            board.queue_draw();
+            status.set_text("new game");
+        });
+    }
+    nav.append(&new_game);
+
+    nav.append(&app.edit);
+
+    strip.append(&nav);
+
+    let scroll = ScrolledWindow::builder()
+        .child(&app.moves)
+        .min_content_height(110)
+        .build();
+    strip.append(&scroll);
+
+    strip.append(&app.entry);
+    strip.append(&app.status);
+    strip
+}
+
+/// Rebuilds the move list, guarding against selection re-entry.
 fn rebuild_move_list(moves: &ListBox, history: &[String], inspected: Option<usize>) {
     while let Some(child) = moves.first_child() {
         moves.remove(&child);
@@ -1025,38 +749,309 @@ fn rebuild_move_list(moves: &ListBox, history: &[String], inspected: Option<usiz
         moves.append(&row);
     }
     let selected = inspected.unwrap_or(history.len());
-    if let Some(row) = moves.row_at_index(selected as i32) {
-        // Selecting a row emits `row-selected`, which refreshes the view and
-        // rebuilds this list. Guard against that re-entry so the selection
-        // update cannot recurse.
-        if moves.selected_row().as_ref() != Some(&row) {
-            moves.select_row(Some(&row));
-        }
+    if let Some(row) = moves.row_at_index(selected as i32)
+        && moves.selected_row().as_ref() != Some(&row)
+    {
+        moves.select_row(Some(&row));
     }
 }
 
-fn square_name(index: usize) -> String {
-    let file = (b'a' + (index % 8) as u8) as char;
-    let rank = (b'8' - (index / 8) as u8) as char;
-    format!("{file}{rank}")
+/// Board clicks: select, move, or edit.
+fn wire_board(app: &Rc<App>) {
+    let click = gtk::GestureClick::new();
+    let handler = app.clone();
+    click.connect_pressed(move |_, _, x, y| {
+        let app = &handler;
+        let width = app.board.width() as f64;
+        let height = app.board.height() as f64;
+        let size = width.min(height);
+        if size <= 0.0 {
+            return;
+        }
+        let cell = size / 8.0;
+        let file = (x / cell).floor() as i64;
+        let rank = (y / cell).floor() as i64;
+        if !(0..8).contains(&file) || !(0..8).contains(&rank) {
+            return;
+        }
+        let index = (rank * 8 + file) as usize;
+
+        // Edit mode cycles the square through pieces.
+        let editing = app.edit.is_active();
+        if editing {
+            let current = app.session.borrow().accepted_position().squares()[index];
+            let next = cycle_piece(current);
+            match app.session.borrow_mut().edit_square(index, next) {
+                Ok(()) => app.board.queue_draw(),
+                Err(error) => app.status.set_text(&format!("{error}")),
+            }
+            return;
+        }
+
+        let from = {
+            let mut selected = app.selected.borrow_mut();
+            match *selected {
+                None => {
+                    *selected = Some(index);
+                    drop(selected);
+                    app.board.queue_draw();
+                    return;
+                }
+                Some(from) => {
+                    *selected = None;
+                    from
+                }
+            }
+        };
+
+        let promotion = app.session.borrow().is_promotion(from, index);
+        let suffix = if promotion {
+            match ask_promotion(&app.window) {
+                Some(piece) => piece,
+                None => return,
+            }
+        } else {
+            ""
+        };
+
+        let text = square_name(from) + &square_name(index) + suffix;
+        app.play(&text);
+    });
+    app.board.add_controller(click);
+}
+
+/// Typed moves.
+fn wire_entry(app: &Rc<App>) {
+    let handler = app.clone();
+    app.entry.connect_activate(move |entry| {
+        let text = entry.text().to_string();
+        handler.play(&text);
+    });
+}
+
+/// Keyboard navigation.
+fn wire_keys(app: &Rc<App>) {
+    let keys = gtk::EventControllerKey::new();
+    let handler = app.clone();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        let app = &handler;
+        let result = {
+            let mut session = app.session.borrow_mut();
+            match key {
+                gtk::gdk::Key::Left => session.step_back(),
+                gtk::gdk::Key::Right => session.step_forward(),
+                gtk::gdk::Key::Home => session.to_start(),
+                gtk::gdk::Key::End => session.to_end(),
+                _ => return gtk::glib::Propagation::Proceed,
+            }
+        };
+        if result.is_ok() {
+            app.refresh();
+        }
+        gtk::glib::Propagation::Stop
+    });
+    app.window.add_controller(keys);
+}
+
+/// Clicking a move jumps to that ply.
+fn wire_move_list(app: &Rc<App>) {
+    let handler = app.clone();
+    app.moves.connect_row_selected(move |_, row| {
+        let app = &handler;
+        if app.updating.get() {
+            return;
+        }
+        let Some(row) = row else { return };
+        let ply = row.index() as usize;
+        let changed = app.session.borrow_mut().inspect_ply(ply).is_ok();
+        if changed {
+            app.refresh();
+        }
+    });
+}
+
+/// Tournament controls: create, run, cancel.
+fn wire_tournament(
+    app: &Rc<App>,
+    entry: &gtk::Entry,
+    create: &gtk::Button,
+    run_button: &gtk::Button,
+    human: &gtk::ToggleButton,
+    cancel: &gtk::Button,
+    label: &gtk::Label,
+) {
+    {
+        let app = app.clone();
+        let entry = entry.clone();
+        let label = label.clone();
+        let run_button = run_button.clone();
+        create.connect_clicked(move |_| {
+            let participants: Vec<String> = entry
+                .text()
+                .split(',')
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .collect();
+            let tournament = match crate::application::tournament::Tournament::new(
+                "Tournament",
+                participants,
+                crate::application::tournament::Format::RoundRobin,
+            ) {
+                Ok(tournament) => tournament,
+                Err(error) => {
+                    app.status.set_text(&format!("{error}"));
+                    return;
+                }
+            };
+            let schedule = tournament.schedule();
+            let mut lines = vec![format!("{} games scheduled", schedule.len())];
+            for pairing in schedule.iter().take(8) {
+                lines.push(format!(
+                    "{}: {} - {}",
+                    pairing.round, pairing.white, pairing.black
+                ));
+            }
+            label.set_text(&lines.join("\n"));
+            app.status
+                .set_text("tournament created — press Run to play the first game");
+            *app.run.borrow_mut() = Some(crate::application::tournament_run::TournamentRun::new(
+                tournament,
+                crate::application::tournament_runner::GameSettings::default(),
+            ));
+            run_button.set_sensitive(true);
+        });
+    }
+
+    {
+        let app = app.clone();
+        let label = label.clone();
+        let run_button = run_button.clone();
+        cancel.connect_clicked(move |_| {
+            app.run.borrow_mut().take();
+            label.set_text("");
+            run_button.set_sensitive(false);
+            app.session.borrow_mut().new_game();
+            app.board.queue_draw();
+            app.status.set_text("tournament cancelled");
+        });
+    }
+
+    {
+        let app = app.clone();
+        let run_button = run_button.clone();
+        let run_button_for_handler = run_button.clone();
+        let human = human.clone();
+        run_button.connect_clicked(move |_| {
+            let run_button = run_button_for_handler.clone();
+            let started = {
+                let mut slot = app.run.borrow_mut();
+                let Some(run) = slot.as_mut() else {
+                    app.status.set_text("create a tournament first");
+                    return;
+                };
+                run.start_next(human.is_active())
+            };
+            let position = match started {
+                Ok(Some(position)) => position,
+                Ok(None) => {
+                    app.status.set_text("tournament complete");
+                    run_button.set_sensitive(false);
+                    return;
+                }
+                Err(error) => {
+                    app.status.set_text(&format!("{error}"));
+                    return;
+                }
+            };
+
+            app.session.borrow_mut().start_external_game(position);
+            app.board.queue_draw();
+
+            let pairing = app
+                .run
+                .borrow()
+                .as_ref()
+                .and_then(|run| run.current_pairing().cloned());
+            let name = pairing
+                .map(|pairing| format!("{} - {}", pairing.white, pairing.black))
+                .unwrap_or_default();
+
+            if human.is_active() {
+                app.status
+                    .set_text(&format!("your game vs {name} — make your move"));
+                return;
+            }
+
+            app.status.set_text(&format!("playing {name}"));
+            run_button.set_sensitive(false);
+            advance_run(&app.run, &app.session, &app.board, &app.status);
+        });
+    }
+}
+
+/// Open and save PGN.
+fn wire_files(app: &Rc<App>, open: &gtk::Button, save: &gtk::Button) {
+    {
+        let app = app.clone();
+        open.connect_clicked(move |_| {
+            let dialog = gtk::FileDialog::builder().title("Open PGN").build();
+            let window = app.window.clone();
+            let app = app.clone();
+            dialog.open(Some(&window), gtk::gio::Cancellable::NONE, move |result| {
+                let Ok(file) = result else { return };
+                let Some(path) = file.path() else { return };
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => match crate::adapters::pgn::parse_pgn(&text) {
+                        Ok(games) => {
+                            let count = games.len();
+                            if let Err(error) = app.session.borrow_mut().load_game(&games[0]) {
+                                app.status.set_text(&format!("{error}"));
+                            } else {
+                                app.refresh();
+                                if count > 1 {
+                                    app.status.set_text(&format!(
+                                        "loaded {count} games; showing the first"
+                                    ));
+                                }
+                            }
+                        }
+                        Err(error) => app.status.set_text(&format!("{error}")),
+                    },
+                    Err(error) => app.status.set_text(&format!("read failed: {error}")),
+                }
+            });
+        });
+    }
+
+    {
+        let app = app.clone();
+        save.connect_clicked(move |_| {
+            let dialog = gtk::FileDialog::builder()
+                .title("Save PGN")
+                .initial_name("game.pgn")
+                .build();
+            let window = app.window.clone();
+            let app = app.clone();
+            dialog.save(Some(&window), gtk::gio::Cancellable::NONE, move |result| {
+                let Ok(file) = result else { return };
+                let Some(path) = file.path() else { return };
+                let text = crate::adapters::pgn::write_pgn(&[app.session.borrow().to_game()]);
+                match std::fs::write(&path, text) {
+                    Ok(()) => app.status.set_text(&format!("saved {}", path.display())),
+                    Err(error) => app.status.set_text(&format!("write failed: {error}")),
+                }
+            });
+        });
+    }
 }
 
 /// Plays engine moves until a human must move or the game ends.
-///
-/// The run is taken out of its slot while the engine works, which also acts as
-/// a lock: a second concurrent call finds nothing and returns.
-fn advance_run(
-    run: &Rc<RefCell<Option<crate::application::tournament_run::TournamentRun>>>,
-    session: &Shared,
-    refresh: &Rc<impl Fn() + 'static>,
-    status: &gtk::Label,
-) {
+fn advance_run(run: &RunSlot, session: &Shared, board: &DrawingArea, status: &gtk::Label) {
     let taken = run.borrow_mut().take();
     let Some(mut current) = taken else {
         return;
     };
 
-    // Nothing to do when a human is to move.
     if current.awaiting_human() {
         *run.borrow_mut() = Some(current);
         return;
@@ -1064,7 +1059,6 @@ fn advance_run(
 
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        // Play engine moves until the human is needed or the game ends.
         let outcome = loop {
             match current.play_engine_move() {
                 Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => continue,
@@ -1077,7 +1071,7 @@ fn advance_run(
 
     let run = run.clone();
     let session = session.clone();
-    let refresh = refresh.clone();
+    let board = board.clone();
     let status = status.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
         let Ok((current, outcome)) = receiver.try_recv() else {
@@ -1085,34 +1079,25 @@ fn advance_run(
         };
 
         sync_run_state(&session, &current);
-        refresh();
+        board.queue_draw();
 
         match outcome {
             Ok(crate::application::tournament_run::Outcome::Finished(result)) => {
                 status.set_text(&format!("game over: {result:?}"));
-                *run.borrow_mut() = Some(current);
             }
             Ok(crate::application::tournament_run::Outcome::AwaitingHuman) => {
                 status.set_text("your move");
-                *run.borrow_mut() = Some(current);
             }
-            Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {
-                *run.borrow_mut() = Some(current);
-            }
-            Err(error) => {
-                status.set_text(&format!("engine: {error}"));
-                *run.borrow_mut() = Some(current);
-            }
+            Ok(crate::application::tournament_run::Outcome::AwaitingEngine) => {}
+            Err(error) => status.set_text(&format!("engine: {error}")),
         }
+        *run.borrow_mut() = Some(current);
         gtk::glib::ControlFlow::Break
     });
 }
 
 /// Mirrors the run's current game into the session.
-fn sync_run(
-    run: &Rc<RefCell<Option<crate::application::tournament_run::TournamentRun>>>,
-    session: &Shared,
-) {
+fn sync_run(run: &RunSlot, session: &Shared) {
     let slot = run.borrow();
     let Some(run) = slot.as_ref() else {
         return;
@@ -1129,224 +1114,4 @@ fn sync_run_state(session: &Shared, run: &crate::application::tournament_run::To
     let mut session = session.borrow_mut();
     session.show_external_position(position.clone());
     session.replace_external_history(&history, position);
-}
-
-/// Points the variant dropdown at the session's actual variant.
-///
-/// The dropdown is a view of session state; it must never disagree with the
-/// board after Restart, New, or loading a game.
-fn sync_variant_dropdown(dropdown: &gtk::DropDown, session: &Session) {
-    let index = match session.variant() {
-        Some(variant) => crate::domain::variants::PROFILES
-            .iter()
-            .position(|profile| profile.variant == variant.variant)
-            .unwrap_or(0),
-        None => 0,
-    };
-    if dropdown.selected() != index as u32 {
-        dropdown.set_selected(index as u32);
-    }
-}
-
-fn format_duration(duration: std::time::Duration) -> String {
-    let total = duration.as_secs();
-    format!("{:02}:{:02}", total / 60, total % 60)
-}
-
-/// Cycles a square through empty, white pieces, then black pieces.
-fn cycle_piece(current: Option<(char, bool)>) -> Option<(char, bool)> {
-    const ORDER: [(char, bool); 12] = [
-        ('p', true),
-        ('n', true),
-        ('b', true),
-        ('r', true),
-        ('q', true),
-        ('k', true),
-        ('p', false),
-        ('n', false),
-        ('b', false),
-        ('r', false),
-        ('q', false),
-        ('k', false),
-    ];
-    match current {
-        None => Some(ORDER[0]),
-        Some(piece) => {
-            let position = ORDER.iter().position(|candidate| *candidate == piece);
-            match position {
-                Some(index) if index + 1 < ORDER.len() => Some(ORDER[index + 1]),
-                _ => None,
-            }
-        }
-    }
-}
-
-/// Asks which piece a pawn promotes to. Returns the UCI suffix, or `None`
-/// when the dialog is dismissed.
-fn ask_promotion(parent: &ApplicationWindow) -> Option<&'static str> {
-    let window = gtk::Window::builder()
-        .title("Promote to")
-        .transient_for(parent)
-        .modal(true)
-        .resizable(false)
-        .build();
-
-    let row = gtk::Box::new(Orientation::Horizontal, 6);
-    row.set_margin_top(12);
-    row.set_margin_bottom(12);
-    row.set_margin_start(12);
-    row.set_margin_end(12);
-
-    let chosen: Rc<RefCell<Option<&'static str>>> = Rc::new(RefCell::new(None));
-    let loop_ = gtk::glib::MainLoop::new(None, false);
-
-    for (label, suffix) in [
-        ("Queen", "q"),
-        ("Rook", "r"),
-        ("Bishop", "b"),
-        ("Knight", "n"),
-    ] {
-        let button = gtk::Button::with_label(label);
-        let chosen = chosen.clone();
-        let loop_ = loop_.clone();
-        let window = window.clone();
-        button.connect_clicked(move |_| {
-            *chosen.borrow_mut() = Some(suffix);
-            window.close();
-            loop_.quit();
-        });
-        row.append(&button);
-    }
-
-    let cancel = gtk::Button::with_label("Cancel");
-    {
-        let loop_ = loop_.clone();
-        let window = window.clone();
-        cancel.connect_clicked(move |_| {
-            window.close();
-            loop_.quit();
-        });
-    }
-    row.append(&cancel);
-
-    window.set_child(Some(&row));
-    window.present();
-    loop_.run();
-
-    *chosen.borrow()
-}
-
-pub fn draw_board(
-    cr: &gtk::cairo::Context,
-    width: i32,
-    height: i32,
-    session: &Session,
-    selected: Option<usize>,
-) {
-    let size = width.min(height) as f64;
-    let cell = size / 8.0;
-    // A variant game renders its own board; otherwise the standard position.
-    let squares = match session.variant() {
-        Some(variant) => variant.squares(),
-        None => session.inspected_position().squares(),
-    };
-
-    for rank in 0..8 {
-        for file in 0..8 {
-            let light = (rank + file) % 2 == 0;
-            let (r, g, b) = if light {
-                (0.94, 0.85, 0.71)
-            } else {
-                (0.46, 0.59, 0.34)
-            };
-            cr.set_source_rgb(r, g, b);
-            cr.rectangle(file as f64 * cell, rank as f64 * cell, cell, cell);
-            let _ = cr.fill();
-        }
-    }
-
-    // Highlight the selected square and its legal destinations.
-    if let Some(from) = selected {
-        let file = (from % 8) as f64;
-        let rank = (from / 8) as f64;
-        cr.set_source_rgba(0.2, 0.45, 0.9, 0.45);
-        cr.rectangle(file * cell, rank * cell, cell, cell);
-        let _ = cr.fill();
-
-        for target in session.legal_targets(from) {
-            let file = (target % 8) as f64;
-            let rank = (target / 8) as f64;
-            cr.set_source_rgba(0.15, 0.35, 0.75, 0.55);
-            cr.arc(
-                file * cell + cell / 2.0,
-                rank * cell + cell / 2.0,
-                cell * 0.16,
-                0.0,
-                std::f64::consts::TAU,
-            );
-            let _ = cr.fill();
-        }
-    }
-
-    for (index, piece) in squares.iter().enumerate() {
-        let Some((letter, white)) = piece else {
-            continue;
-        };
-        let file = index % 8;
-        let rank = index / 8;
-        pieces::draw_piece(
-            cr,
-            *letter,
-            *white,
-            file as f64 * cell,
-            rank as f64 * cell,
-            cell,
-        );
-    }
-
-    draw_coordinates(cr, cell);
-}
-
-/// Draws file letters along the bottom and rank numbers along the left edge.
-fn draw_coordinates(cr: &gtk::cairo::Context, cell: f64) {
-    cr.set_font_size(cell * 0.20);
-    cr.select_font_face(
-        "Sans",
-        gtk::cairo::FontSlant::Normal,
-        gtk::cairo::FontWeight::Bold,
-    );
-
-    // File letters sit in the top-right corner of each top-rank square, where
-    // no piece glyph reaches.
-    for file in 0..8 {
-        let letter = (b'a' + file as u8) as char;
-        let text = letter.to_string();
-        let extents = cr.text_extents(&text).expect("text extents");
-        let x = file as f64 * cell + cell - extents.width() - cell * 0.06;
-        let y = cell * 0.22;
-        // Top rank is rank 8; a8 is light.
-        if file % 2 == 0 {
-            cr.set_source_rgb(0.46, 0.59, 0.34);
-        } else {
-            cr.set_source_rgb(0.94, 0.85, 0.71);
-        }
-        cr.move_to(x, y);
-        let _ = cr.show_text(&text);
-    }
-
-    // Rank numbers sit in the top-left corner of each left-file square.
-    for rank in 0..8 {
-        let number = (8 - rank) as u8;
-        let text = number.to_string();
-        let x = cell * 0.06;
-        let y = rank as f64 * cell + cell * 0.22;
-        // Left file is the a-file; a8 is light, so even ranks are light.
-        if rank % 2 == 0 {
-            cr.set_source_rgb(0.46, 0.59, 0.34);
-        } else {
-            cr.set_source_rgb(0.94, 0.85, 0.71);
-        }
-        cr.move_to(x, y);
-        let _ = cr.show_text(&text);
-    }
 }
