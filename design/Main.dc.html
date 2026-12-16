@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Analysis board</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;color:inherit}
+a:focus-visible,button:focus-visible{outline:2px solid #E0A23A;outline-offset:2px}
+.hov:hover{background:#2A2F35}
+.navlink:hover{background:#1C1F24}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: flex; background: #121417; color: #ECE9E2; font-family: 'Inter', system-ui, sans-serif; font-size: 14px; overflow: hidden">
+
+<nav aria-label="Primary" style="width: 72px; flex: none; box-sizing: border-box; background: #0E1013; border-right: 1px solid #2E3238; display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 6px">
+<div aria-hidden="true" style="width: 40px; height: 40px; border-radius: 10px; background: {{accent}}; color: #14161A; display: flex; align-items: center; justify-content: center; font-size: 24px; margin-bottom: 14px">♞︎</div>
+<a href="Play.dc.html" class="navlink" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #A3A9B0; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l12 7-12 7z"></path></svg>
+Play
+</a>
+<a href="Main.dc.html" aria-current="page" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; background: #262A30; display: flex; flex-direction: column; align-items: center; gap: 4px; color: {{accent}}; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-7"></path></svg>
+Analyze
+</a>
+<a href="Engines.dc.html" class="navlink" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #A3A9B0; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></svg>
+Engines
+</a>
+<div style="flex: 1"></div>
+<div style="text-align: center; font-size: 11px; font-weight: 600; color: #A3A9B0; padding-bottom: 6px">
+<span aria-hidden="true" style="display: block; width: 8px; height: 8px; border-radius: 50%; background: {{statusDot}}; margin: 0 auto 4px"></span>
+{{statusText}}
+</div>
+</nav>
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+
+<header style="height: 56px; flex: none; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; border-bottom: 1px solid #2E3238">
+<div style="display: flex; align-items: baseline; gap: 12px">
+<h1 style="margin: 0; font-size: 18px; font-weight: 600">Analysis</h1>
+<span style="color: #A3A9B0">Italian Game · Moeller Attack</span>
+</div>
+<div style="display: flex; gap: 8px">
+<button type="button" class="hov" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2E3238; background: #1B1E22; font-weight: 500; cursor: pointer">Import PGN / FEN</button>
+<button type="button" class="hov" onClick="{{flip}}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2E3238; background: #1B1E22; font-weight: 500; cursor: pointer">Flip board</button>
+<button type="button" class="hov" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2E3238; background: #1B1E22; font-weight: 500; cursor: pointer">Export</button>
+</div>
+</header>
+
+<div style="flex: 1; min-height: 0; box-sizing: border-box; display: flex; gap: 24px; padding: 24px">
+
+<section aria-label="Board" style="width: 634px; flex: none; display: flex; flex-direction: column; gap: 8px">
+<div style="height: 44px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding-left: 34px">
+<div style="display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="width: 14px; height: 14px; border-radius: 3px; background: {{topChip}}; border: 1px solid #5A6068"></span>
+<span style="font-weight: 600">{{topName}}</span>
+<span style="color: {{accent}}; font-size: 12px; font-weight: 600">{{topTurn}}</span>
+</div>
+<span style="font-family: 'JetBrains Mono', monospace; color: #A3A9B0">{{topMat}}</span>
+</div>
+
+<div style="display: flex; gap: 12px">
+<div role="img" aria-label="Evaluation bar, {{evalText}} for White" style="width: 22px; height: 600px; box-sizing: border-box; border: 1px solid #2E3238; border-radius: 4px; overflow: hidden; background: #0B0C0E; display: flex; flex-direction: column; justify-content: {{barJustify}}">
+<div style="height: {{whitePct}}%; background: #F1EEE6"></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(8, 75px); width: 600px; height: 600px; border-radius: 6px; overflow: hidden">
+<sc-for list="{{squares}}" as="sq" hint-placeholder-count="64">
+<button type="button" aria-label="{{sq.aria}}" aria-pressed="{{sq.selected}}" onClick="{{sq.pick}}" style="position: relative; width: 75px; height: 75px; padding: 0; border: 0; background: {{sq.bg}}; box-shadow: {{sq.ring}}; cursor: pointer; display: flex; align-items: center; justify-content: center; overflow: hidden">
+<span aria-hidden="true" style="font-size: 58px; line-height: 1; color: {{sq.fg}}; -webkit-text-stroke: {{sq.stroke}}; font-family: 'Noto Sans Symbols 2', 'DejaVu Sans', 'Segoe UI Symbol', sans-serif">{{sq.glyph}}</span>
+<span aria-hidden="true" style="position: absolute; left: 4px; top: 3px; font-size: 11px; font-weight: 700; line-height: 1; color: {{sq.lab}}">{{sq.rankLabel}}</span>
+<span aria-hidden="true" style="position: absolute; right: 4px; bottom: 3px; font-size: 11px; font-weight: 700; line-height: 1; color: {{sq.lab}}">{{sq.fileLabel}}</span>
+</button>
+</sc-for>
+</div>
+</div>
+
+<div style="height: 44px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding-left: 34px">
+<div style="display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="width: 14px; height: 14px; border-radius: 3px; background: {{botChip}}; border: 1px solid #5A6068"></span>
+<span style="font-weight: 600">{{botName}}</span>
+<span style="color: {{accent}}; font-size: 12px; font-weight: 600">{{botTurn}}</span>
+</div>
+<span style="font-family: 'JetBrains Mono', monospace; color: #A3A9B0">{{botMat}}</span>
+</div>
+
+<div style="display: flex; align-items: center; gap: 8px; padding-left: 34px; margin-top: 4px">
+<button type="button" class="hov" aria-label="First move" onClick="{{goFirst}}" disabled="{{atStart}}" style="width: 52px; height: 44px; border-radius: 8px; border: 1px solid #2E3238; background: #1B1E22; cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: {{startOp}}">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 6l-6 6 6 6M7 6v12"></path></svg>
+</button>
+<button type="button" class="hov" aria-label="Previous move" onClick="{{goPrev}}" disabled="{{atStart}}" style="width: 52px; height: 44px; border-radius: 8px; border: 1px solid #2E3238; background: #1B1E22; cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: {{startOp}}">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+</button>
+<button type="button" class="hov" aria-label="Next move" onClick="{{goNext}}" disabled="{{atEnd}}" style="width: 52px; height: 44px; border-radius: 8px; border: 1px solid #2E3238; background: #1B1E22; cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: {{endOp}}">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+</button>
+<button type="button" class="hov" aria-label="Last move" onClick="{{goLast}}" disabled="{{atEnd}}" style="width: 52px; height: 44px; border-radius: 8px; border: 1px solid #2E3238; background: #1B1E22; cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: {{endOp}}">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 6l6 6-6 6M17 6v12"></path></svg>
+</button>
+<div style="flex: 1"></div>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A3A9B0">{{plyText}}</span>
+</div>
+</section>
+
+<section aria-label="Engine and moves" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<div style="height: 392px; flex: none; box-sizing: border-box; background: #1B1E22; border: 1px solid #2E3238; border-radius: 12px; display: flex; flex-direction: column; overflow: hidden">
+<div role="tablist" aria-label="Engine panel" style="display: flex; align-items: flex-end; gap: 4px; padding: 0 8px; border-bottom: 1px solid #2E3238">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+<button type="button" role="tab" aria-selected="{{t.active}}" onClick="{{t.pick}}" style="height: 48px; padding: 0 14px; border: 0; border-bottom: 2px solid {{t.line}}; background: transparent; font-size: 14px; font-weight: 600; color: {{t.color}}; cursor: pointer">{{t.label}}</button>
+</sc-for>
+<div style="flex: 1"></div>
+<a href="Engines.dc.html" style="height: 48px; display: flex; align-items: center; padding: 0 8px; font-size: 12px; font-weight: 600; color: #A3A9B0">Stockfish 17.1 · UCI ›</a>
+</div>
+
+<sc-if value="{{showAnalysis}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; min-height: 0; box-sizing: border-box; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<div style="display: flex; align-items: baseline; gap: 14px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 40px; font-weight: 600; line-height: 1">{{evalBig}}</span>
+<span style="color: #A3A9B0; font-size: 13px">{{bestLabel}}</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px">
+<span style="font-size: 12px; color: #A3A9B0">Simulated output</span>
+<span style="font-size: 13px; font-weight: 600">Engine</span>
+<button type="button" role="switch" aria-checked="{{engineOn}}" aria-label="Engine analysis" onClick="{{toggleEngine}}" style="width: 48px; height: 28px; box-sizing: border-box; padding: 3px; border-radius: 14px; border: 0; background: {{switchBg}}; display: flex; align-items: center; justify-content: {{knobJustify}}; cursor: pointer">
+<span style="width: 22px; height: 22px; border-radius: 50%; background: #FBF8F0"></span>
+</button>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<div style="background: #23272C; border-radius: 8px; padding: 8px 12px"><div style="font-size: 11px; font-weight: 600; color: #A3A9B0">Depth</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px; margin-top: 2px">{{depthText}}</div></div>
+<div style="background: #23272C; border-radius: 8px; padding: 8px 12px"><div style="font-size: 11px; font-weight: 600; color: #A3A9B0">Speed</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px; margin-top: 2px">{{npsText}}</div></div>
+<div style="background: #23272C; border-radius: 8px; padding: 8px 12px"><div style="font-size: 11px; font-weight: 600; color: #A3A9B0">Nodes</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px; margin-top: 2px">{{nodesText}}</div></div>
+<div style="background: #23272C; border-radius: 8px; padding: 8px 12px"><div style="font-size: 11px; font-weight: 600; color: #A3A9B0">Hash full</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px; margin-top: 2px">{{hashText}}</div></div>
+</div>
+
+<div>
+<div style="font-size: 11px; font-weight: 600; color: #A3A9B0; margin-bottom: 6px">Best line</div>
+<div style="display: flex; flex-wrap: wrap; gap: 4px 8px; font-family: 'JetBrains Mono', monospace; font-size: 14px; min-height: 22px">
+<sc-for list="{{pv}}" as="tk" hint-placeholder-count="6">
+<span style="color: {{tk.color}}; font-weight: {{tk.weight}}">{{tk.t}}</span>
+</sc-for>
+<span style="color: #A3A9B0">{{pvEmpty}}</span>
+</div>
+</div>
+
+<div>
+<div style="font-size: 11px; font-weight: 600; color: #A3A9B0; margin-bottom: 4px">Evaluation by move</div>
+<svg viewBox="0 0 600 56" width="100%" height="56" preserveAspectRatio="none" role="img" aria-label="Evaluation graph across the whole game" style="display: block; background: #16181C; border-radius: 6px">
+<line x1="0" x2="600" y1="28" y2="28" stroke="#2E3238" stroke-width="1"></line>
+<path d="{{evalPath}}" fill="none" stroke="{{accent}}" stroke-width="2" stroke-linejoin="round"></path>
+<line x1="{{curX}}" x2="{{curX}}" y1="0" y2="56" stroke="#A3A9B0" stroke-width="1" stroke-dasharray="3 3"></line>
+<circle cx="{{curX}}" cy="{{curY}}" r="4" fill="{{accent}}"></circle>
+</svg>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showLog}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; overflow: auto; box-sizing: border-box; padding: 12px 16px; background: #14161A; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 20px">
+<sc-for list="{{logLines}}" as="ln" hint-placeholder-count="12">
+<div style="display: flex; gap: 10px; color: {{ln.color}}">
+<span style="flex: none; width: 12px; color: {{ln.arrowColor}}">{{ln.dir}}</span>
+<span style="flex: 1; min-width: 0; word-break: break-all">{{ln.t}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{showSettings}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; box-sizing: border-box; padding: 8px 16px 12px; display: flex; flex-direction: column">
+<sc-for list="{{settings}}" as="st" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; justify-content: space-between; height: 64px; border-bottom: 1px solid #2E3238">
+<div>
+<div style="font-weight: 600">{{st.label}}</div>
+<div style="font-size: 12px; color: #A3A9B0; margin-top: 2px">{{st.hint}}</div>
+</div>
+<div style="display: flex; align-items: center; gap: 6px">
+<button type="button" class="hov" aria-label="Decrease {{st.label}}" onClick="{{st.dec}}" style="width: 44px; height: 44px; border-radius: 8px; border: 1px solid #2E3238; background: #23272C; font-size: 20px; cursor: pointer">−</button>
+<span style="width: 72px; text-align: center; font-family: 'JetBrains Mono', monospace; font-size: 15px">{{st.val}}</span>
+<button type="button" class="hov" aria-label="Increase {{st.label}}" onClick="{{st.inc}}" style="width: 44px; height: 44px; border-radius: 8px; border: 1px solid #2E3238; background: #23272C; font-size: 20px; cursor: pointer">+</button>
+</div>
+</div>
+</sc-for>
+<div style="margin-top: 12px; font-size: 12px; color: #A3A9B0">Changes are sent to the engine as <span style="font-family: 'JetBrains Mono', monospace; color: #ECE9E2">setoption</span> before the next <span style="font-family: 'JetBrains Mono', monospace; color: #ECE9E2">go</span>. See the UCI log tab.</div>
+</div>
+</sc-if>
+</div>
+
+<div style="flex: 1; min-height: 0; box-sizing: border-box; background: #1B1E22; border: 1px solid #2E3238; border-radius: 12px; display: flex; flex-direction: column">
+<div style="height: 48px; flex: none; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-bottom: 1px solid #2E3238">
+<h2 style="margin: 0; font-size: 14px; font-weight: 600">Moves</h2>
+<span style="font-size: 12px; color: #A3A9B0">Select a move to jump to it</span>
+</div>
+<div style="display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 40px); grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; padding: 12px 16px">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="14">
+<div style="display: flex; align-items: center; gap: 4px">
+<span style="width: 28px; flex: none; font-family: 'JetBrains Mono', monospace; color: #A3A9B0">{{r.n}}.</span>
+<button type="button" onClick="{{r.w.pick}}" style="flex: 1; min-width: 0; height: 36px; border: 0; border-radius: 6px; background: {{r.w.bg}}; color: {{r.w.fg}}; font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 500; text-align: left; padding: 0 10px; cursor: pointer">{{r.w.san}}</button>
+<button type="button" onClick="{{r.b.pick}}" style="flex: 1; min-width: 0; height: 36px; border: 0; border-radius: 6px; background: {{r.b.bg}}; color: {{r.b.fg}}; font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 500; text-align: left; padding: 0 10px; cursor: pointer">{{r.b.san}}</button>
+</div>
+</sc-for>
+</div>
+</div>
+
+</section>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#E0A23A","options":["#E0A23A","#7CC38E","#6FA8E8"]},"boardTheme":{"editor":"enum","default":"slate","options":["slate","walnut","sage"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  data() {
+    return {
+      MOVES: ['e2e4','e7e5','g1f3','b8c6','f1c4','f8c5','c2c3','g8f6','d2d4','e5d4','c3d4','c5b4','b1c3','f6e4','e1g1','b4c3','d4d5','c3f6','f1e1','c6e7','e1e4','d7d6','c1g5','f6g5','f3g5','e8g8','d1h5','e7g6'],
+      SAN: ['e4','e5','Nf3','Nc6','Bc4','Bc5','c3','Nf6','d4','exd4','cxd4','Bb4+','Nc3','Nxe4','O-O','Bxc3','d5','Bf6','Re1','Ne7','Rxe4','d6','Bg5','Bxg5','Nxg5','O-O','Qh5','Ng6'],
+      EVAL: [0.20,0.28,0.22,0.26,0.24,0.28,0.25,0.20,0.26,0.31,0.14,0.22,0.18,0.35,-0.10,0.12,-0.18,0.34,0.05,0.22,0.15,0.36,0.31,0.40,0.52,0.35,0.48,0.62,0.55]
+    };
+  }
+  idx(sq) {
+    return (8 - parseInt(sq.charAt(1), 10)) * 8 + (sq.charCodeAt(0) - 97);
+  }
+  boardAt(ply, moves) {
+    const b = ('rnbqkbnrpppppppp' + '                                ' + 'PPPPPPPPRNBQKBNR').split('');
+    for (let m = 0; m < ply; m++) {
+      const f = this.idx(moves[m].slice(0, 2));
+      const t = this.idx(moves[m].slice(2, 4));
+      const p = b[f];
+      b[t] = p;
+      b[f] = ' ';
+      if ((p === 'K' || p === 'k') && Math.abs((t % 8) - (f % 8)) === 2) {
+        if (t % 8 === 6) { b[t - 1] = b[t + 1]; b[t + 1] = ' '; }
+        else { b[t + 1] = b[t - 2]; b[t - 2] = ' '; }
+      }
+    }
+    return b;
+  }
+  renderVals() {
+    const D = this.data();
+    const s = Object.assign({ ply: 20, flipped: false, sel: null, tab: 'analysis', engineOn: true, threads: 4, hash: 1024, depth: 34 }, this.state || {});
+    const accent = this.props.accent || '#E0A23A';
+    const themes = {
+      slate: { l: '#C9CFD6', d: '#6B7F94' },
+      walnut: { l: '#E8D3B0', d: '#A47551' },
+      sage: { l: '#E6E8D4', d: '#7A9A6B' }
+    };
+    const th = themes[this.props.boardTheme] || themes.slate;
+    const total = D.MOVES.length;
+    const ply = s.ply;
+
+    const board = this.boardAt(ply, D.MOVES);
+    const last = ply > 0 ? D.MOVES[ply - 1] : null;
+    const lf = last ? this.idx(last.slice(0, 2)) : -1;
+    const lt = last ? this.idx(last.slice(2, 4)) : -1;
+    const G = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+    const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+    const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+    const files = 'abcdefgh';
+    let diff = 0;
+    const squares = [];
+    for (let d = 0; d < 64; d++) {
+      const i = s.flipped ? 63 - d : d;
+      const f = i % 8;
+      const r = Math.floor(i / 8);
+      const light = (f + r) % 2 === 0;
+      const name = files.charAt(f) + (8 - r);
+      const p = board[i];
+      const has = p !== ' ';
+      const white = has && p === p.toUpperCase();
+      if (has) { const v = VAL[p.toLowerCase()] || 0; diff += white ? v : -v; }
+      let bg = light ? th.l : th.d;
+      if (i === lf || i === lt) bg = light ? '#E6D58A' : '#BBA645';
+      const sel = s.sel === i;
+      squares.push({
+        aria: name + (has ? ' ' + (white ? 'white ' : 'black ') + NAMES[p.toLowerCase()] : ' empty'),
+        selected: sel,
+        bg: bg,
+        ring: sel ? 'inset 0 0 0 4px ' + accent : 'none',
+        glyph: has ? G[p.toLowerCase()] + '︎' : '',
+        fg: white ? '#FBF8F0' : '#17191C',
+        stroke: white ? '1.4px #17191C' : '0.8px #E9E4D8',
+        lab: light ? th.d : th.l,
+        rankLabel: d % 8 === 0 ? String(8 - r) : '',
+        fileLabel: d >= 56 ? files.charAt(f) : '',
+        pick: () => this.setState({ sel: s.sel === i ? null : i })
+      });
+    }
+    // material: positive favours White
+    const whiteMat = diff > 0 ? '+' + diff : '';
+    const blackMat = diff < 0 ? '+' + (-diff) : '';
+    const whiteToMove = ply % 2 === 0;
+    const topIsBlack = !s.flipped;
+
+    const e = D.EVAL[ply];
+    const evalText = (e >= 0 ? '+' : '−') + Math.abs(e).toFixed(2);
+    const whitePct = Math.round(50 + 50 * Math.tanh(e / 1.5));
+
+    // moves list
+    const mk = (idx) => {
+      if (idx >= total) return { san: '', bg: 'transparent', fg: '#ECE9E2', pick: () => {} };
+      const on = ply === idx + 1;
+      return { san: D.SAN[idx], bg: on ? accent : '#23272C', fg: on ? '#14161A' : '#ECE9E2', pick: () => this.setState({ ply: idx + 1 }) };
+    };
+    const rows = [];
+    for (let r = 0; r < Math.ceil(total / 2); r++) rows.push({ n: r + 1, w: mk(r * 2), b: mk(r * 2 + 1) });
+
+    // best line
+    const pv = [];
+    for (let j = 0; j < 6 && ply + j < total; j++) {
+      const k = ply + j;
+      const no = Math.floor(k / 2) + 1;
+      if (k % 2 === 0) pv.push({ t: no + '.', color: '#A3A9B0', weight: 400 });
+      else if (j === 0) pv.push({ t: no + '…', color: '#A3A9B0', weight: 400 });
+      pv.push({ t: D.SAN[k], color: j === 0 ? accent : '#ECE9E2', weight: j === 0 ? 600 : 400 });
+    }
+    const nextSan = ply < total ? D.SAN[ply] : null;
+    const on = s.engineOn;
+
+    // stats (simulated)
+    const mnps = 0.62 * s.threads;
+    const depthText = on ? s.depth + ' / ' + (s.depth + 9) : '—';
+    const npsText = on ? mnps.toFixed(2) + ' Mn/s' : '—';
+    const nodesText = on ? (mnps * 20).toFixed(1) + ' M' : '—';
+    const hashPct = Math.min(98, Math.round(31 * (s.threads / 4) * (1024 / s.hash)));
+    const hashText = on ? hashPct + ' %' : '—';
+
+    // eval graph
+    const W = 592;
+    const clampE = (v) => Math.max(-1.5, Math.min(1.5, v));
+    const yOf = (v) => (28 - clampE(v) * (22 / 1.5));
+    const xOf = (i) => 4 + i * (W / (D.EVAL.length - 1));
+    const evalPath = 'M' + D.EVAL.map((v, i) => xOf(i).toFixed(1) + ' ' + yOf(v).toFixed(1)).join(' L');
+
+    // UCI log
+    const sideCp = Math.round(e * 100) * (whiteToMove ? 1 : -1);
+    const lines = [];
+    const out = (t) => lines.push({ dir: '>', t: t, color: '#ECE9E2', arrowColor: accent });
+    const inn = (t) => lines.push({ dir: '<', t: t, color: '#A3A9B0', arrowColor: '#A3A9B0' });
+    out('uci');
+    inn('id name Stockfish 17.1');
+    inn('id author the Stockfish developers');
+    inn('option name Threads type spin default 1 min 1 max 1024');
+    inn('option name Hash type spin default 16 min 1 max 33554432');
+    inn('uciok');
+    out('setoption name Threads value ' + s.threads);
+    out('setoption name Hash value ' + s.hash);
+    out('isready');
+    inn('readyok');
+    out('ucinewgame');
+    out('position startpos' + (ply > 0 ? ' moves ' + D.MOVES.slice(0, ply).join(' ') : ''));
+    if (on) {
+      out('go depth ' + s.depth);
+      if (ply < total) {
+        inn('info depth ' + s.depth + ' seldepth ' + (s.depth + 9) + ' multipv 1 score cp ' + sideCp + ' nodes ' + Math.round(mnps * 20e6) + ' nps ' + Math.round(mnps * 1e6) + ' hashfull ' + Math.round(hashPct * 10) + ' pv ' + D.MOVES.slice(ply, ply + 6).join(' '));
+        inn('bestmove ' + D.MOVES[ply] + (ply + 1 < total ? ' ponder ' + D.MOVES[ply + 1] : ''));
+      } else {
+        inn('info string end of imported record: no continuation to show');
+      }
+    } else {
+      out('stop');
+      inn('info string search stopped');
+    }
+
+    const tabDefs = [['analysis', 'Analysis'], ['log', 'UCI log'], ['settings', 'Engine settings']];
+    const tabs = tabDefs.map((t) => ({
+      label: t[1],
+      active: s.tab === t[0],
+      color: s.tab === t[0] ? accent : '#A3A9B0',
+      line: s.tab === t[0] ? accent : 'transparent',
+      pick: () => this.setState({ tab: t[0] })
+    }));
+
+    const settings = [
+      { label: 'Threads', hint: 'CPU cores used by the engine', val: s.threads,
+        dec: () => this.setState({ threads: Math.max(1, s.threads - 1) }),
+        inc: () => this.setState({ threads: Math.min(64, s.threads + 1) }) },
+      { label: 'Hash', hint: 'Transposition table size in MB', val: s.hash,
+        dec: () => this.setState({ hash: Math.max(16, s.hash / 2) }),
+        inc: () => this.setState({ hash: Math.min(4096, s.hash * 2) }) },
+      { label: 'Depth limit', hint: 'Search stops at this depth (go depth)', val: s.depth,
+        dec: () => this.setState({ depth: Math.max(10, s.depth - 2) }),
+        inc: () => this.setState({ depth: Math.min(60, s.depth + 2) }) }
+    ];
+
+    const go = (n) => () => this.setState({ ply: Math.max(0, Math.min(total, n)) });
+
+    return {
+      accent: accent,
+      statusDot: on ? '#7CC38E' : '#A3A9B0',
+      statusText: on ? 'UCI ready' : 'Engine off',
+      flip: () => this.setState({ flipped: !s.flipped }),
+      squares: squares,
+      topName: topIsBlack ? 'Black' : 'White',
+      botName: topIsBlack ? 'White' : 'Black',
+      topChip: topIsBlack ? '#17191C' : '#F1EEE6',
+      botChip: topIsBlack ? '#F1EEE6' : '#17191C',
+      topMat: topIsBlack ? blackMat : whiteMat,
+      botMat: topIsBlack ? whiteMat : blackMat,
+      topTurn: (topIsBlack ? !whiteToMove : whiteToMove) ? 'To move' : '',
+      botTurn: (topIsBlack ? whiteToMove : !whiteToMove) ? 'To move' : '',
+      evalText: evalText,
+      whitePct: whitePct,
+      barJustify: s.flipped ? 'flex-start' : 'flex-end',
+      atStart: ply === 0,
+      atEnd: ply === total,
+      startOp: ply === 0 ? 0.4 : 1,
+      endOp: ply === total ? 0.4 : 1,
+      goFirst: go(0),
+      goPrev: go(ply - 1),
+      goNext: go(ply + 1),
+      goLast: go(total),
+      plyText: ply === 0 ? 'Start position' : 'After ' + Math.ceil(ply / 2) + (ply % 2 === 1 ? '.' : '...') + ' ' + D.SAN[ply - 1],
+      tabs: tabs,
+      showAnalysis: s.tab === 'analysis',
+      showLog: s.tab === 'log',
+      showSettings: s.tab === 'settings',
+      evalBig: on ? evalText : '—',
+      bestLabel: on ? (nextSan ? 'Best: ' + nextSan : 'End of record') : 'Engine stopped',
+      engineOn: on,
+      toggleEngine: () => this.setState({ engineOn: !on }),
+      switchBg: on ? accent : '#3A3F46',
+      knobJustify: on ? 'flex-end' : 'flex-start',
+      depthText: depthText,
+      npsText: npsText,
+      nodesText: nodesText,
+      hashText: hashText,
+      pv: on ? pv : [],
+      pvEmpty: !on ? 'Turn the engine on to see its best line' : (pv.length === 0 ? 'End of imported game' : ''),
+      evalPath: evalPath,
+      curX: xOf(ply).toFixed(1),
+      curY: yOf(e).toFixed(1),
+      logLines: lines,
+      settings: settings,
+      rows: rows
+    };
+  }
+}
+</script>
+</body>
+</html>

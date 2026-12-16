@@ -167,6 +167,8 @@ impl GameResult {
 pub struct CompletedGame {
     pub pairing: Pairing,
     pub result: GameResult,
+    /// The moves played, as SAN, so the game can be reviewed afterwards.
+    pub moves: Vec<String>,
 }
 
 /// Standings for one participant.
@@ -197,13 +199,27 @@ impl Progress {
 
     /// Records a result. A pairing is only recorded once.
     pub fn record(&mut self, pairing: Pairing, result: GameResult) -> Result<(), Error> {
+        self.record_with_moves(pairing, result, Vec::new())
+    }
+
+    /// Records a result together with the moves that produced it.
+    pub fn record_with_moves(
+        &mut self,
+        pairing: Pairing,
+        result: GameResult,
+        moves: Vec<String>,
+    ) -> Result<(), Error> {
         if self.completed.iter().any(|game| game.pairing == pairing) {
             return Err(Error::InvalidInput(format!(
                 "game {} vs {} already recorded",
                 pairing.white, pairing.black
             )));
         }
-        self.completed.push(CompletedGame { pairing, result });
+        self.completed.push(CompletedGame {
+            pairing,
+            result,
+            moves,
+        });
         Ok(())
     }
 

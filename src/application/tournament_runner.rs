@@ -34,6 +34,8 @@ pub struct GameSettings {
     /// Varying the opening is what stops a deterministic engine from
     /// replaying the same game in every round.
     pub opening: Vec<String>,
+    /// Engine options to send before the first search.
+    pub options: crate::application::engine_options::OptionValues,
 }
 
 impl Default for GameSettings {
@@ -45,6 +47,7 @@ impl Default for GameSettings {
             depth: 4,
             max_moves: 300,
             opening: Vec::new(),
+            options: crate::application::engine_options::OptionValues::default(),
         }
     }
 }
@@ -154,7 +157,9 @@ impl InteractiveGame {
             )));
         }
         if self.moves >= self.settings.max_moves {
-            return Ok(Some(GameResult::Draw));
+            // The cap is a safety net, not a chess result. Adjudicate by
+            // material so a winning position is not recorded as a draw.
+            return Ok(Some(self.adjudicate()));
         }
         if self.awaiting_human() {
             return Ok(None);
@@ -168,12 +173,21 @@ impl InteractiveGame {
 
         let engine = if white_to_move {
             if self.white.is_none() {
-                self.white = Some(launch(&command, self.settings.protocol)?);
+                let mut engine = launch(&command, self.settings.protocol)?;
+                // Options are sent once, before the first search.
+                engine.set_options(self.settings.options.clone());
+                let available = engine.read_options();
+                engine.apply_options(&available)?;
+                self.white = Some(engine);
             }
             self.white.as_mut().expect("launched")
         } else {
             if self.black.is_none() {
-                self.black = Some(launch(&command, self.settings.protocol)?);
+                let mut engine = launch(&command, self.settings.protocol)?;
+                engine.set_options(self.settings.options.clone());
+                let available = engine.read_options();
+                engine.apply_options(&available)?;
+                self.black = Some(engine);
             }
             self.black.as_mut().expect("launched")
         };
@@ -195,6 +209,33 @@ impl InteractiveGame {
             } else {
                 GameResult::WhiteWin
             })),
+        }
+    }
+
+    /// Decides a game that reached the move cap.
+    ///
+    /// Material decides: a clear advantage wins, otherwise the game is drawn.
+    /// This is an adjudication, not a chess result, and the UI says so.
+    fn adjudicate(&self) -> GameResult {
+        let squares = self.position.squares();
+        let mut balance: i32 = 0;
+        for piece in squares.iter().flatten() {
+            let value = match piece.0 {
+                'p' => 1,
+                'n' | 'b' => 3,
+                'r' => 5,
+                'q' => 9,
+                _ => 0,
+            };
+            balance += if piece.1 { value } else { -value };
+        }
+        // A rook or more is a decisive advantage for adjudication purposes.
+        if balance >= 5 {
+            GameResult::WhiteWin
+        } else if balance <= -5 {
+            GameResult::BlackWin
+        } else {
+            GameResult::Draw
         }
     }
 
@@ -329,15 +370,33 @@ fn launch(command: &str, protocol: Protocol) -> Result<EngineSession, Error> {
     EngineSession::launch(binary, &args, protocol)
 }
 
-fn wait_for_move(engine: &EngineSession) -> Result<String, Error> {
-    // Engines answer within a bounded time; a silent engine is a failure.
-    for _ in 0..600 {
+fn wait_for_move(engine: &mut EngineSession) -> Result<String, Error> {
+    // A deep search at high thread counts can take minutes per move. Rather
+    // than fail, ask the engine to stop and take the best move it has found:
+    // a partial search still yields a legal move, so the game continues.
+    let soft_limit = std::time::Duration::from_secs(120);
+    let hard_limit = std::time::Duration::from_secs(180);
+    let start = std::time::Instant::now();
+    let mut asked_to_stop = false;
+
+    loop {
         if let Some(result) = engine.poll_move() {
             return result;
         }
+
+        let elapsed = start.elapsed();
+        if !asked_to_stop && elapsed >= soft_limit {
+            // Ask for the best move so far; the engine answers with `bestmove`.
+            engine.stop_search()?;
+            asked_to_stop = true;
+        }
+        if elapsed >= hard_limit {
+            return Err(Error::InvalidInput(
+                "engine did not answer even after being asked to stop".into(),
+            ));
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Err(Error::InvalidInput("engine did not answer in time".into()))
 }
 
 fn result_from_outcome(outcome: Option<&str>) -> GameResult {

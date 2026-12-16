@@ -16,7 +16,7 @@ fn renders_starting_position_to_png() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // Exercise the real drawing path, including coordinates.
-    rs_board::presentation::draw_board(&cr, 480, 480, &session, None);
+    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, None);
 
     surface.flush();
     let path = std::env::temp_dir().join("rs-board-start.png");
@@ -37,7 +37,7 @@ fn renders_selected_square_with_highlights() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // e2 is index 52 in board order.
-    rs_board::presentation::draw_board(&cr, 480, 480, &session, Some(52));
+    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, Some(52));
 
     surface.flush();
     let path = std::env::temp_dir().join("rs-board-selected.png");

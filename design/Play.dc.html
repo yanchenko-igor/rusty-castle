@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New game</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;color:inherit}
+a:focus-visible,button:focus-visible{outline:2px solid #E0A23A;outline-offset:2px}
+.hov:hover{background:#2A2F35}
+.navlink:hover{background:#1C1F24}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: flex; background: #121417; color: #ECE9E2; font-family: 'Inter', system-ui, sans-serif; font-size: 14px; overflow: hidden">
+
+<nav aria-label="Primary" style="width: 72px; flex: none; box-sizing: border-box; background: #0E1013; border-right: 1px solid #2E3238; display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 6px">
+<div aria-hidden="true" style="width: 40px; height: 40px; border-radius: 10px; background: {{accent}}; color: #14161A; display: flex; align-items: center; justify-content: center; font-size: 24px; margin-bottom: 14px">♞︎</div>
+<a href="Play.dc.html" aria-current="page" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; background: #262A30; display: flex; flex-direction: column; align-items: center; gap: 4px; color: {{accent}}; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l12 7-12 7z"></path></svg>
+Play
+</a>
+<a href="Main.dc.html" class="navlink" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #A3A9B0; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-7"></path></svg>
+Analyze
+</a>
+<a href="Engines.dc.html" class="navlink" style="width: 60px; box-sizing: border-box; padding: 10px 0; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #A3A9B0; font-size: 11px; font-weight: 600">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></svg>
+Engines
+</a>
+</nav>
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<header style="height: 56px; flex: none; box-sizing: border-box; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid #2E3238">
+<h1 style="margin: 0; font-size: 18px; font-weight: 600">New game</h1>
+</header>
+
+<div style="flex: 1; min-height: 0; box-sizing: border-box; display: flex; gap: 24px; padding: 24px">
+
+<section aria-label="Game setup" style="width: 560px; flex: none; display: flex; flex-direction: column; gap: 18px">
+
+<div>
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #A3A9B0; margin-bottom: 8px">Opponent</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{opponents}}" as="op" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{op.on}}" onClick="{{op.pick}}" style="text-align: left; height: 76px; box-sizing: border-box; padding: 12px 14px; border-radius: 12px; border: 1px solid {{op.border}}; background: {{op.bg}}; cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 4px">
+<span style="font-weight: 600">{{op.name}}</span>
+<span style="font-size: 12px; color: #A3A9B0">{{op.sub}}</span>
+</button>
+</sc-for>
+</div>
+</div>
+
+<sc-if value="{{hasEngine}}" hint-placeholder-val="{{true}}">
+<div>
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #A3A9B0; margin-bottom: 8px">{{strengthLabel}}</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{strengths}}" as="st" hint-placeholder-count="4">
+<button type="button" aria-pressed="{{st.on}}" onClick="{{st.pick}}" style="height: 48px; border-radius: 10px; border: 1px solid {{st.border}}; background: {{st.bg}}; font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 600; cursor: pointer">{{st.label}}</button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<div>
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #A3A9B0; margin-bottom: 8px">Play as</div>
+<div role="group" aria-label="Play as" style="display: flex; padding: 3px; border-radius: 12px; background: #1B1E22; border: 1px solid #2E3238; gap: 3px">
+<sc-for list="{{sides}}" as="sd" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{sd.on}}" onClick="{{sd.pick}}" style="flex: 1; height: 44px; border: 0; border-radius: 9px; background: {{sd.bg}}; color: {{sd.fg}}; font-weight: 600; cursor: pointer">{{sd.label}}</button>
+</sc-for>
+</div>
+</div>
+
+<div>
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #A3A9B0; margin-bottom: 8px">Time control</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{controls}}" as="tc" hint-placeholder-count="4">
+<button type="button" aria-pressed="{{tc.on}}" onClick="{{tc.pick}}" style="height: 64px; border-radius: 12px; border: 1px solid {{tc.border}}; background: {{tc.bg}}; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 16px; font-weight: 600">{{tc.label}}</span>
+<span style="font-size: 11px; color: #A3A9B0">{{tc.kind}}</span>
+</button>
+</sc-for>
+</div>
+</div>
+
+<div>
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #A3A9B0; margin-bottom: 8px">Starting position</div>
+<div role="group" aria-label="Starting position" style="display: flex; padding: 3px; border-radius: 12px; background: #1B1E22; border: 1px solid #2E3238; gap: 3px">
+<sc-for list="{{starts}}" as="sp" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{sp.on}}" onClick="{{sp.pick}}" style="flex: 1; height: 44px; border: 0; border-radius: 9px; background: {{sp.bg}}; color: {{sp.fg}}; font-weight: 600; cursor: pointer">{{sp.label}}</button>
+</sc-for>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; justify-content: space-between; height: 52px; border-top: 1px solid #2E3238">
+<span style="font-weight: 500">Allow takebacks</span>
+<button type="button" role="switch" aria-checked="{{takebacks}}" aria-label="Allow takebacks" onClick="{{toggleTakebacks}}" style="width: 48px; height: 28px; box-sizing: border-box; padding: 3px; border-radius: 14px; border: 0; background: {{tbBg}}; display: flex; align-items: center; justify-content: {{tbKnob}}; cursor: pointer"><span style="width: 22px; height: 22px; border-radius: 50%; background: #FBF8F0"></span></button>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; height: 52px; border-top: 1px solid #2E3238">
+<span style="font-weight: 500">Show evaluation bar</span>
+<button type="button" role="switch" aria-checked="{{showEval}}" aria-label="Show evaluation bar" onClick="{{toggleEval}}" style="width: 48px; height: 28px; box-sizing: border-box; padding: 3px; border-radius: 14px; border: 0; background: {{evBg}}; display: flex; align-items: center; justify-content: {{evKnob}}; cursor: pointer"><span style="width: 22px; height: 22px; border-radius: 50%; background: #FBF8F0"></span></button>
+</div>
+</div>
+
+<a href="Main.dc.html" style="margin-top: auto; height: 52px; border-radius: 12px; background: {{accent}}; color: #14161A; font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center">Start game</a>
+</section>
+
+<section aria-label="Preview" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="background: #1B1E22; border: 1px solid #2E3238; border-radius: 12px; padding: 16px 20px; display: flex; flex-direction: column; align-items: center; gap: 8px">
+<div style="width: 416px; display: flex; align-items: center; justify-content: space-between; height: 36px">
+<span style="font-weight: 600">{{topName}}</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 15px; padding: 4px 10px; border-radius: 6px; background: #23272C">{{clock}}</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(8, 52px); width: 416px; height: 416px; border-radius: 6px; overflow: hidden">
+<sc-for list="{{squares}}" as="sq" hint-placeholder-count="64">
+<div style="width: 52px; height: 52px; background: {{sq.bg}}; display: flex; align-items: center; justify-content: center; overflow: hidden">
+<span aria-hidden="true" style="font-size: 40px; line-height: 1; color: {{sq.fg}}; -webkit-text-stroke: {{sq.stroke}}; font-family: 'Noto Sans Symbols 2', 'DejaVu Sans', 'Segoe UI Symbol', sans-serif">{{sq.glyph}}</span>
+</div>
+</sc-for>
+</div>
+<div style="width: 416px; display: flex; align-items: center; justify-content: space-between; height: 36px">
+<span style="font-weight: 600">{{botName}}</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 15px; padding: 4px 10px; border-radius: 6px; background: #23272C">{{clock}}</span>
+</div>
+</div>
+
+<div style="flex: 1; min-height: 0; background: #14161A; border: 1px solid #2E3238; border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; overflow: hidden">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<h2 style="margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #A3A9B0">Sent to the engine</h2>
+<span style="font-size: 12px; color: #A3A9B0">UCI preview</span>
+</div>
+<div style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 20px">
+<sc-for list="{{cmds}}" as="c" hint-placeholder-count="5">
+<div style="display: flex; gap: 10px; word-break: break-all"><span style="flex: none; width: 12px; color: {{accent}}">&gt;</span><span style="flex: 1; min-width: 0">{{c.t}}</span></div>
+</sc-for>
+<div style="color: #A3A9B0">{{noEngine}}</div>
+</div>
+</div>
+</section>
+
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#E0A23A","options":["#E0A23A","#7CC38E","#6FA8E8"]},"boardTheme":{"editor":"enum","default":"slate","options":["slate","walnut","sage"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = Object.assign({ opp: 'sf', strIdx: 1, side: 'w', tc: 2, start: 'std', takebacks: true, showEval: true }, this.state || {});
+    const accent = this.props.accent || '#E0A23A';
+    const themes = {
+      slate: { l: '#C9CFD6', d: '#6B7F94' },
+      walnut: { l: '#E8D3B0', d: '#A47551' },
+      sage: { l: '#E6E8D4', d: '#7A9A6B' }
+    };
+    const th = themes[this.props.boardTheme] || themes.slate;
+
+    const opps = [
+      { id: 'sf', name: 'Stockfish 17.1', sub: 'UCI · CPU' },
+      { id: 'lc0', name: 'Lc0 0.31', sub: 'UCI · GPU' },
+      { id: 'human', name: 'Human', sub: 'Pass and play' }
+    ];
+    const opponents = opps.map((o) => {
+      const on = s.opp === o.id;
+      return { name: o.name, sub: o.sub, on: on, bg: on ? '#23272C' : '#1B1E22', border: on ? accent : '#2E3238', pick: () => this.setState({ opp: o.id, strIdx: 1 }) };
+    });
+    const opp = opps.filter((o) => o.id === s.opp)[0];
+    const hasEngine = s.opp !== 'human';
+
+    const strDefs = s.opp === 'sf'
+      ? [{ l: '1500', v: 1500 }, { l: '2000', v: 2000 }, { l: '2500', v: 2500 }, { l: 'Max', v: 0 }]
+      : [{ l: '1', v: 1 }, { l: '100', v: 100 }, { l: '800', v: 800 }, { l: '10,000', v: 10000 }];
+    const strengths = strDefs.map((d, i) => {
+      const on = s.strIdx === i;
+      return { label: d.l, on: on, bg: on ? accent : '#1B1E22', border: on ? accent : '#2E3238', pick: () => this.setState({ strIdx: i }) };
+    });
+    const sd = strDefs[Math.min(s.strIdx, 3)];
+
+    const segStyle = (list, key, cur) => list.map((x) => {
+      const on = cur === x[0];
+      return { label: x[1], on: on, bg: on ? accent : 'transparent', fg: on ? '#14161A' : '#ECE9E2', pick: () => { const o = {}; o[key] = x[0]; this.setState(o); } };
+    });
+    const sides = segStyle([['w', 'White'], ['b', 'Black'], ['r', 'Random']], 'side', s.side);
+    const starts = segStyle([['std', 'Standard'], ['960', 'Chess960'], ['fen', 'From FEN']], 'start', s.start);
+
+    const TCS = [
+      { l: '1+0', m: 1, inc: 0, k: 'Bullet' },
+      { l: '3+2', m: 3, inc: 2, k: 'Blitz' },
+      { l: '10+0', m: 10, inc: 0, k: 'Rapid' },
+      { l: '15+10', m: 15, inc: 10, k: 'Rapid' }
+    ];
+    const controls = TCS.map((t, i) => {
+      const on = s.tc === i;
+      return { label: t.l, kind: t.k, on: on, bg: on ? '#23272C' : '#1B1E22', border: on ? accent : '#2E3238', pick: () => this.setState({ tc: i }) };
+    });
+    const tc = TCS[s.tc];
+    const ms = tc.m * 60000;
+    const clock = tc.m + ':00';
+
+    // preview board
+    const back960 = 'brknqnrb';
+    const back = s.start === '960' ? back960 : 'rnbqkbnr';
+    const startStr = back + 'pppppppp' + '                                ' + 'PPPPPPPP' + back.toUpperCase();
+    const G = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+    const flipped = s.side === 'b';
+    const squares = [];
+    for (let d = 0; d < 64; d++) {
+      const i = flipped ? 63 - d : d;
+      const f = i % 8;
+      const r = Math.floor(i / 8);
+      const light = (f + r) % 2 === 0;
+      const p = startStr.charAt(i);
+      const has = p !== ' ';
+      const white = has && p === p.toUpperCase();
+      squares.push({
+        bg: light ? th.l : th.d,
+        glyph: has ? G[p.toLowerCase()] + '︎' : '',
+        fg: white ? '#FBF8F0' : '#17191C',
+        stroke: white ? '1.4px #17191C' : '0.8px #E9E4D8'
+      });
+    }
+
+    const oppName = s.opp === 'human' ? 'Opponent' : opp.name + (s.opp === 'sf' ? (sd.v ? ' · ' + sd.v : ' · full strength') : ' · ' + sd.l + (sd.v === 1 ? ' node' : ' nodes'));
+    const youName = s.side === 'r' ? 'You (random side)' : 'You';
+
+    // UCI preview
+    const cmds = [];
+    let noEngine = '';
+    if (hasEngine) {
+      if (s.start === '960') cmds.push({ t: 'setoption name UCI_Chess960 value true' });
+      if (s.opp === 'sf') {
+        if (sd.v) {
+          cmds.push({ t: 'setoption name UCI_LimitStrength value true' });
+          cmds.push({ t: 'setoption name UCI_Elo value ' + sd.v });
+        } else {
+          cmds.push({ t: 'setoption name UCI_LimitStrength value false' });
+        }
+      }
+      cmds.push({ t: 'ucinewgame' });
+      if (s.start === '960') cmds.push({ t: 'position fen brknqnrb/pppppppp/8/8/8/8/PPPPPPPP/BRKNQNRB w GBgb - 0 1' });
+      else if (s.start === 'fen') cmds.push({ t: 'position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' });
+      else cmds.push({ t: 'position startpos' });
+      cmds.push({ t: 'go wtime ' + ms + ' btime ' + ms + ' winc ' + (tc.inc * 1000) + ' binc ' + (tc.inc * 1000) + (s.opp === 'lc0' ? ' nodes ' + sd.v : '') });
+    } else {
+      noEngine = 'No engine process is started in pass-and-play games.';
+    }
+
+    return {
+      accent: accent,
+      opponents: opponents,
+      hasEngine: hasEngine,
+      strengthLabel: s.opp === 'sf' ? 'Strength (UCI_Elo)' : 'Search limit (nodes per move)',
+      strengths: strengths,
+      sides: sides,
+      starts: starts,
+      controls: controls,
+      takebacks: s.takebacks,
+      toggleTakebacks: () => this.setState({ takebacks: !s.takebacks }),
+      tbBg: s.takebacks ? accent : '#3A3F46',
+      tbKnob: s.takebacks ? 'flex-end' : 'flex-start',
+      showEval: s.showEval,
+      toggleEval: () => this.setState({ showEval: !s.showEval }),
+      evBg: s.showEval ? accent : '#3A3F46',
+      evKnob: s.showEval ? 'flex-end' : 'flex-start',
+      squares: squares,
+      topName: oppName,
+      botName: youName,
+      clock: clock,
+      cmds: cmds,
+      noEngine: noEngine
+    };
+  }
+}
+</script>
+</body>
+</html>
