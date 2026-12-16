@@ -48,6 +48,7 @@ fn settings(white: &str, black: &str) -> GameSettings {
         depth: 1,
         max_moves: 6,
         opening: Vec::new(),
+        options: rs_board::application::engine_options::OptionValues::default(),
     }
 }
 

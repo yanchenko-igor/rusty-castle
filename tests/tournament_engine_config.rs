@@ -48,6 +48,7 @@ fn en05_configured_engine_plays() {
         depth: 1,
         max_moves: 10,
         opening: Vec::new(),
+        options: rs_board::application::engine_options::OptionValues::default(),
     };
     let mut run = TournamentRun::new(tournament(), settings);
     run.start_next().expect("start");

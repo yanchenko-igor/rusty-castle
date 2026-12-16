@@ -34,6 +34,8 @@ pub struct GameSettings {
     /// Varying the opening is what stops a deterministic engine from
     /// replaying the same game in every round.
     pub opening: Vec<String>,
+    /// Engine options to send before the first search.
+    pub options: crate::application::engine_options::OptionValues,
 }
 
 impl Default for GameSettings {
@@ -45,6 +47,7 @@ impl Default for GameSettings {
             depth: 4,
             max_moves: 300,
             opening: Vec::new(),
+            options: crate::application::engine_options::OptionValues::default(),
         }
     }
 }
@@ -168,12 +171,19 @@ impl InteractiveGame {
 
         let engine = if white_to_move {
             if self.white.is_none() {
-                self.white = Some(launch(&command, self.settings.protocol)?);
+                let mut engine = launch(&command, self.settings.protocol)?;
+                // Options are sent once, before the first search.
+                let available = engine.read_options();
+                engine.apply_options(&available)?;
+                self.white = Some(engine);
             }
             self.white.as_mut().expect("launched")
         } else {
             if self.black.is_none() {
-                self.black = Some(launch(&command, self.settings.protocol)?);
+                let mut engine = launch(&command, self.settings.protocol)?;
+                let available = engine.read_options();
+                engine.apply_options(&available)?;
+                self.black = Some(engine);
             }
             self.black.as_mut().expect("launched")
         };
@@ -330,14 +340,22 @@ fn launch(command: &str, protocol: Protocol) -> Result<EngineSession, Error> {
 }
 
 fn wait_for_move(engine: &EngineSession) -> Result<String, Error> {
-    // Engines answer within a bounded time; a silent engine is a failure.
-    for _ in 0..600 {
+    // A deep search at high thread counts can take minutes per move, so the
+    // wait is generous. A silent engine is still a failure, but only after a
+    // long grace period.
+    let timeout = std::time::Duration::from_secs(600);
+    let start = std::time::Instant::now();
+    loop {
         if let Some(result) = engine.poll_move() {
             return result;
         }
+        if start.elapsed() >= timeout {
+            return Err(Error::InvalidInput(
+                "engine did not answer within 10 minutes".into(),
+            ));
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Err(Error::InvalidInput("engine did not answer in time".into()))
 }
 
 fn result_from_outcome(outcome: Option<&str>) -> GameResult {

@@ -58,6 +58,8 @@ struct App {
     engine_command: Rc<RefCell<String>>,
     /// Search depth for engine moves, set on the Engines page.
     depth: Rc<std::cell::Cell<u32>>,
+    /// Engine option values, set on the Engines page.
+    engine_options: Rc<RefCell<crate::application::engine_options::OptionValues>>,
     /// The tournament Run button, re-enabled when a game ends.
     run_button: gtk::Button,
     window: ApplicationWindow,
@@ -228,6 +230,9 @@ fn build_ui(app: &Application) {
         edit,
         engine_command: Rc::new(RefCell::new(String::new())),
         depth: Rc::new(std::cell::Cell::new(4)),
+        engine_options: Rc::new(RefCell::new(
+            crate::application::engine_options::OptionValues::default(),
+        )),
         run_button: run_button.clone(),
         window: window.clone(),
     });
@@ -694,6 +699,7 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
         let current = current.clone();
         let options_box = options_box.clone();
         let depth = app.depth.clone();
+        let option_values = app.engine_options.clone();
         start.connect_clicked(move |_| {
             let text = command.borrow().clone();
             if text.trim().is_empty() {
@@ -711,7 +717,7 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
                     // Ask the engine what it supports, then show the options
                     // worth configuring.
                     let available = session.read_options();
-                    build_option_rows(&options_box, &available, &session);
+                    build_option_rows(&options_box, &available, &option_values);
                     *engine.borrow_mut() = Some(session);
                     current.set_text(&format!("Running: {binary}"));
                     status.set_text(&format!(
@@ -1073,6 +1079,7 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
                 white: engine.clone(),
                 black: engine,
                 depth: app.depth.get(),
+                options: app.engine_options.borrow().clone(),
                 ..crate::application::tournament_runner::GameSettings::default()
             };
             let run = crate::application::tournament_run::TournamentRun::new(tournament, settings);
@@ -1432,7 +1439,7 @@ fn sync_run_state(session: &Shared, run: &crate::application::tournament_run::To
 fn build_option_rows(
     container: &gtk::Box,
     available: &crate::application::engine_options::OptionSet,
-    session: &EngineSession,
+    values: &Rc<RefCell<crate::application::engine_options::OptionValues>>,
 ) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
@@ -1455,16 +1462,36 @@ fn build_option_rows(
             OptionKind::Spin { default, min, max } => {
                 let spin = gtk::SpinButton::with_range(*min as f64, *max as f64, 1.0);
                 spin.set_value(*default as f64);
+                let values = values.clone();
+                let name = name.to_string();
+                spin.connect_value_changed(move |spin| {
+                    values
+                        .borrow_mut()
+                        .set(&name, &(spin.value() as i64).to_string());
+                });
                 row.append(&spin);
             }
             OptionKind::Check { default } => {
                 let switch = gtk::Switch::new();
                 switch.set_active(*default);
+                let values = values.clone();
+                let name = name.to_string();
+                switch.connect_state_set(move |_, active| {
+                    values
+                        .borrow_mut()
+                        .set(&name, if active { "true" } else { "false" });
+                    gtk::glib::Propagation::Proceed
+                });
                 row.append(&switch);
             }
             OptionKind::String => {
                 let entry = gtk::Entry::new();
                 entry.set_placeholder_text(Some(description));
+                let values = values.clone();
+                let name = name.to_string();
+                entry.connect_changed(move |entry| {
+                    values.borrow_mut().set(&name, &entry.text());
+                });
                 row.append(&entry);
             }
             OptionKind::Button => {
@@ -1483,6 +1510,4 @@ fn build_option_rows(
         none.add_css_class("dim-label");
         container.append(&none);
     }
-
-    let _ = session;
 }

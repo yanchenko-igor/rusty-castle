@@ -13,6 +13,7 @@ fn settings() -> GameSettings {
         depth: 1,
         max_moves: 50,
         opening: Vec::new(),
+        options: rs_board::application::engine_options::OptionValues::default(),
     }
 }
 
