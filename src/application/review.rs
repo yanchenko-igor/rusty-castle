@@ -8,6 +8,7 @@
 //! The grades follow the categories players know from chess.com, so a reviewed
 //! game reads the same way as a game analysed on that site.
 
+use super::Session;
 use crate::application::analysis::Score;
 
 /// How good a move was, using the familiar review categories.
@@ -132,6 +133,18 @@ pub fn destination_index(uci: &str) -> Option<usize> {
     Some((7 - rank) as usize * 8 + file as usize)
 }
 
+/// The grade badge to draw for the position the session is showing.
+///
+/// The live end of the game counts as the ply of its last move, so the final
+/// move keeps its badge when the user steps forward to the end; the start
+/// position has no badge.
+pub fn badge_for(session: &Session, review: &Review) -> Option<(usize, MoveQuality)> {
+    let ply = session.inspected_index().unwrap_or(session.history().len());
+    let verdict = review.get(ply)?;
+    let square = destination_index(&verdict.played)?;
+    Some((square, verdict.quality))
+}
+
 impl Review {
     pub fn new() -> Self {
         Self::default()
@@ -210,7 +223,7 @@ impl Review {
     pub fn evaluation(&self, ply: usize) -> Option<i32> {
         let score = self.scores.get(ply).copied().flatten()?;
         // Scores are for the side to move; white is to move on even plies.
-        Some(if ply % 2 == 0 {
+        Some(if ply.is_multiple_of(2) {
             score.centipawns()
         } else {
             -score.centipawns()
@@ -219,7 +232,9 @@ impl Review {
 
     /// Every evaluation, ply by ply, for the graph.
     pub fn evaluations(&self) -> Vec<Option<i32>> {
-        (0..self.scores.len()).map(|ply| self.evaluation(ply)).collect()
+        (0..self.scores.len())
+            .map(|ply| self.evaluation(ply))
+            .collect()
     }
 
     /// A one-line summary of the whole game.
@@ -257,7 +272,12 @@ impl Review {
 /// The scores are [`Score`]s, so a mate is known by kind rather than by the
 /// saturated centipawn value: a move that gives up a forced mate or walks into
 /// one is a blunder no matter how the numbers compare.
-fn judge(played: &str, best: Option<&str>, before: Score, after: Option<i32>) -> (MoveQuality, i32) {
+fn judge(
+    played: &str,
+    best: Option<&str>,
+    before: Score,
+    after: Option<i32>,
+) -> (MoveQuality, i32) {
     let matches_best = best == Some(played);
     let Some(after) = after else {
         // The position after the move was not measured; grade only on the

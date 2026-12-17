@@ -12,6 +12,8 @@ fn gm02_history_records_san_and_uci() {
     assert_eq!(history[0].san, "e4");
     assert_eq!(history[0].uci, "e2e4");
     assert_eq!(history[1].san, "e5");
+    // Playing from SAN must still record the engine form of the move.
+    assert_eq!(history[1].uci, "e7e5");
 }
 
 #[test]

@@ -80,16 +80,22 @@ pub fn draw_board(
     }
 
     // The grade of the move just played sits in the corner of its destination
-    // square, the way review tools mark a move on the board.
+    // square, the way review tools mark a move on the board. Coordinates are
+    // drawn first so the badge stays on top of them.
+    draw_coordinates(cr, cell, badge.map(|(index, _)| index));
     if let Some((index, quality)) = badge {
         draw_badge(cr, index % 8, index / 8, cell, quality);
     }
-
-    draw_coordinates(cr, cell);
 }
 
 /// Draws a round grade badge in the top-right corner of a square.
-fn draw_badge(cr: &gtk4::cairo::Context, file: usize, rank: usize, cell: f64, quality: MoveQuality) {
+fn draw_badge(
+    cr: &gtk4::cairo::Context,
+    file: usize,
+    rank: usize,
+    cell: f64,
+    quality: MoveQuality,
+) {
     let radius = cell * 0.17;
     let cx = file as f64 * cell + cell - radius - cell * 0.02;
     let cy = rank as f64 * cell + radius + cell * 0.02;
@@ -129,7 +135,10 @@ fn draw_badge(cr: &gtk4::cairo::Context, file: usize, rank: usize, cell: f64, qu
 }
 
 /// Draws file letters along the top and rank numbers along the left edge.
-fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64) {
+///
+/// The file letter of `badge` is skipped when the badge sits on a top-rank
+/// square, because both would occupy the same corner.
+fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64, badge: Option<usize>) {
     cr.set_font_size(cell * 0.20);
     cr.select_font_face(
         "Sans",
@@ -140,6 +149,9 @@ fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64) {
     // File letters sit in the top-right corner of each top-rank square, where
     // no piece glyph reaches.
     for file in 0..8 {
+        if badge == Some(file) {
+            continue;
+        }
         let letter = (b'a' + file as u8) as char;
         let text = letter.to_string();
         let extents = cr.text_extents(&text).expect("text extents");

@@ -61,24 +61,30 @@ impl Session {
 
     pub fn play_coordinate_move(&mut self, text: &str) -> Result<(), Error> {
         let next = self.accepted.play_uci(text)?;
-        self.record(text, next);
-        Ok(())
-    }
-
-    pub fn play_san_move(&mut self, text: &str) -> Result<(), Error> {
-        let next = self.accepted.play_san(text)?;
-        self.record(text, next);
-        Ok(())
-    }
-
-    fn record(&mut self, text: &str, next: Position) {
         let san = self
             .accepted
             .san_for(text)
             .unwrap_or_else(|| text.to_owned());
+        self.record(san, text.to_owned(), next);
+        Ok(())
+    }
+
+    pub fn play_san_move(&mut self, text: &str) -> Result<(), Error> {
+        // Keep the move in both notations: the player reads SAN, while the
+        // engine, the board badges and the review all speak UCI.
+        let uci = self
+            .accepted
+            .uci_for(text)
+            .unwrap_or_else(|| text.to_owned());
+        let next = self.accepted.play_san(text)?;
+        self.record(text.to_owned(), uci, next);
+        Ok(())
+    }
+
+    fn record(&mut self, san: String, uci: String, next: Position) {
         self.history.push(MoveRecord {
             san,
-            uci: text.to_owned(),
+            uci,
             position: next.clone(),
         });
         self.accepted = next;

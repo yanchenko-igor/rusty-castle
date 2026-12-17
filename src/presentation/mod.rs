@@ -734,16 +734,14 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                 status.set_text("play or load a game first");
                 return;
             }
-            let line = match crate::application::reviewer::line_from_san(
-                start_fen.as_deref(),
-                &history,
-            ) {
-                Ok(line) => line,
-                Err(error) => {
-                    status.set_text(&format!("review: {error}"));
-                    return;
-                }
-            };
+            let line =
+                match crate::application::reviewer::line_from_san(start_fen.as_deref(), &history) {
+                    Ok(line) => line,
+                    Err(error) => {
+                        status.set_text(&format!("review: {error}"));
+                        return;
+                    }
+                };
 
             button.set_sensitive(false);
             review_output.set_text("reviewing…");
@@ -777,62 +775,57 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             let updating = app.updating.clone();
             let session = app.session.clone();
             let board = app.board.clone();
-            gtk::glib::timeout_add_local(
-                std::time::Duration::from_millis(60),
-                move || loop {
-                    match receiver.try_recv() {
-                        Ok(crate::application::reviewer::Progress::Evaluated { done, total }) => {
-                            if total > 0 {
-                                review_output
-                                    .set_text(&format!("evaluated {done} of {total} positions"));
-                            }
-                            return gtk::glib::ControlFlow::Continue;
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+                match receiver.try_recv() {
+                    Ok(crate::application::reviewer::Progress::Evaluated { done, total }) => {
+                        if total > 0 {
+                            review_output
+                                .set_text(&format!("evaluated {done} of {total} positions"));
                         }
-                        Ok(crate::application::reviewer::Progress::Done(review)) => {
-                            let summary = review
-                                .summary()
-                                .unwrap_or_else(|| "no moves to grade".to_owned());
-                            review_output.set_text(&summary);
-                            status.set_text("review complete");
-                            button.set_sensitive(true);
-                            // Re-mark the move list with the new grades.
-                            let (history, inspected) = {
-                                let session = session.borrow();
-                                (
-                                    session
-                                        .history()
-                                        .iter()
-                                        .map(|record| record.san.clone())
-                                        .collect::<Vec<_>>(),
-                                    session.inspected_index(),
-                                )
-                            };
-                            *review_slot.borrow_mut() = *review;
-                            let review = review_slot.borrow().clone();
-                            updating.set(true);
-                            rebuild_move_list(&moves, &history, inspected, &review);
-                            updating.set(false);
-                            // The board draws the grade of the inspected move.
-                            board.queue_draw();
-                            return gtk::glib::ControlFlow::Break;
-                        }
-                        Ok(crate::application::reviewer::Progress::Failed(message)) => {
-                            button.set_sensitive(true);
-                            review_output.set_text(&format!("review failed: {message}"));
-                            status.set_text(&format!("review failed: {message}"));
-                            return gtk::glib::ControlFlow::Break;
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => {
-                            return gtk::glib::ControlFlow::Continue;
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                            button.set_sensitive(true);
-                            review_output.set_text("review stopped");
-                            return gtk::glib::ControlFlow::Break;
-                        }
+                        gtk::glib::ControlFlow::Continue
                     }
-                },
-            );
+                    Ok(crate::application::reviewer::Progress::Done(review)) => {
+                        let summary = review
+                            .summary()
+                            .unwrap_or_else(|| "no moves to grade".to_owned());
+                        review_output.set_text(&summary);
+                        status.set_text("review complete");
+                        button.set_sensitive(true);
+                        // Re-mark the move list with the new grades.
+                        let (history, inspected) = {
+                            let session = session.borrow();
+                            (
+                                session
+                                    .history()
+                                    .iter()
+                                    .map(|record| record.san.clone())
+                                    .collect::<Vec<_>>(),
+                                session.inspected_index(),
+                            )
+                        };
+                        *review_slot.borrow_mut() = *review;
+                        let review = review_slot.borrow().clone();
+                        updating.set(true);
+                        rebuild_move_list(&moves, &history, inspected, &review);
+                        updating.set(false);
+                        // The board draws the grade of the inspected move.
+                        board.queue_draw();
+                        gtk::glib::ControlFlow::Break
+                    }
+                    Ok(crate::application::reviewer::Progress::Failed(message)) => {
+                        button.set_sensitive(true);
+                        review_output.set_text(&format!("review failed: {message}"));
+                        status.set_text(&format!("review failed: {message}"));
+                        gtk::glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        button.set_sensitive(true);
+                        review_output.set_text("review stopped");
+                        gtk::glib::ControlFlow::Break
+                    }
+                }
+            });
         });
     }
 
@@ -1245,14 +1238,9 @@ fn wire_board(app: &Rc<App>) {
             let selected = *selected.borrow();
             let review = review.borrow().clone();
             let session = session.borrow();
-            // The inspected ply is the move just played; its destination square
-            // carries the grade badge.
-            let badge = session.inspected_index().and_then(|ply| {
-                let quality = review.quality(ply)?;
-                let uci = session.history().get(ply.checked_sub(1)?)?.uci.clone();
-                let index = crate::application::review::destination_index(&uci)?;
-                Some((index, quality))
-            });
+            // The grade of the move that led to the shown position sits in the
+            // corner of its destination square.
+            let badge = crate::application::review::badge_for(&session, &review);
             board::draw_board(cr, width, height, &session, selected, badge);
         });
     }

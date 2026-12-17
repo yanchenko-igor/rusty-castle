@@ -3,6 +3,7 @@
 //! These seeds cover the grading rules and the SAN-to-UCI replay without GTK or
 //! a real engine.
 
+use rs_board::application::Session;
 use rs_board::application::analysis::Score;
 use rs_board::application::review::{MoveQuality, Review};
 use rs_board::application::reviewer::{line_from_san, positions};
@@ -154,8 +155,37 @@ fn a_recorded_game_replays_from_san_to_uci() {
     let positions = positions(&line).expect("positions");
     // Start plus one position per move.
     assert_eq!(positions.len(), 3);
-    assert_eq!(positions[0].fen(), rs_board::domain::Position::default().fen());
+    assert_eq!(
+        positions[0].fen(),
+        rs_board::domain::Position::default().fen()
+    );
     assert_ne!(positions[1].fen(), positions[0].fen());
+}
+
+#[test]
+fn badge_follows_the_shown_position() {
+    use rs_board::application::review::badge_for;
+
+    let mut session = Session::default();
+    session.play_san_move("e4").expect("e4");
+    session.play_san_move("e5").expect("e5");
+
+    let moves = vec![
+        ("e4".to_owned(), "e2e4".to_owned()),
+        ("e5".to_owned(), "e7e5".to_owned()),
+    ];
+    let scores = [score(20), score(-20), score(25)];
+    let bests = [Some("e2e4".to_owned()), Some("e7e5".to_owned()), None];
+    let review = Review::from_scores(&moves, &scores, &bests);
+
+    // The live end still shows the last move, e5, so its badge must not vanish.
+    assert_eq!(badge_for(&session, &review), Some((28, MoveQuality::Best)));
+    // Stepping back shows the move that led to the shown position, e4.
+    session.inspect_ply(1).expect("inspect");
+    assert_eq!(badge_for(&session, &review), Some((36, MoveQuality::Best)));
+    // The start position has no move to grade.
+    session.inspect_ply(0).expect("inspect");
+    assert_eq!(badge_for(&session, &review), None);
 }
 
 #[test]
@@ -216,4 +246,70 @@ fn grades_have_distinct_colours() {
     }
     let (r, g, b) = MoveQuality::Blunder.color();
     assert!(r > 0.8 && g < 0.4 && b < 0.4, "a blunder is red");
+}
+
+#[test]
+fn a_reviewed_game_places_badges_on_the_played_moves() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use rs_board::application::engine_options::OptionValues;
+    use rs_board::application::review::badge_for;
+    use rs_board::application::reviewer::review_line;
+
+    // A tiny UCI engine: it answers the three positions of `1. e4 e5` with
+    // scores that make e4 best and e5 a blunder.
+    let path =
+        std::env::temp_dir().join(format!("rs-board-review-engine-{}.sh", std::process::id()));
+    std::fs::write(
+        &path,
+        r#"#!/bin/sh
+n=0
+while read line; do
+  case "$line" in
+    uci) echo "id name scripted"; echo "uciok" ;;
+    isready) echo "readyok" ;;
+    go*)
+      n=$((n + 1))
+      case "$n" in
+        1) echo "info depth 10 score cp 30 pv e2e4"; echo "bestmove e2e4" ;;
+        2) echo "info depth 10 score cp -30 pv d7d5"; echo "bestmove d7d5" ;;
+        3) echo "info depth 10 score cp 600 pv g1f3"; echo "bestmove g1f3" ;;
+      esac
+      ;;
+    quit) exit 0 ;;
+  esac
+done
+"#,
+    )
+    .expect("write script");
+    let mut permissions = std::fs::metadata(&path).expect("metadata").permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&path, permissions).expect("chmod");
+
+    let sans = ["e4".to_owned(), "e5".to_owned()];
+    let line = line_from_san(None, &sans).expect("line");
+    let review = review_line(
+        path.to_str().expect("path"),
+        10,
+        OptionValues::default(),
+        &line,
+        |_| {},
+    )
+    .expect("review");
+    let _ = std::fs::remove_file(&path);
+
+    assert_eq!(review.quality(1), Some(MoveQuality::Best));
+    assert_eq!(review.quality(2), Some(MoveQuality::Blunder));
+
+    let mut session = Session::default();
+    for san in &sans {
+        session.play_san_move(san).expect(san);
+    }
+    // e4 lands on index 36, e5 on 28; the live end shows the latter.
+    assert_eq!(
+        badge_for(&session, &review),
+        Some((28, MoveQuality::Blunder))
+    );
+    session.inspect_ply(1).expect("inspect");
+    assert_eq!(badge_for(&session, &review), Some((36, MoveQuality::Best)));
 }

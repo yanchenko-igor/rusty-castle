@@ -79,3 +79,29 @@ fn renders_a_review_badge_on_the_destination_square() {
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());
 }
+
+#[test]
+fn renders_a_badge_on_a_top_rank_square() {
+    use rs_board::application::review::MoveQuality;
+
+    let session = Session::default();
+    let surface =
+        gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 480, 480).expect("surface");
+    let cr = gtk4::cairo::Context::new(&surface).expect("context");
+
+    // h8 is the top-right square: its file letter shares the badge corner.
+    rs_board::presentation::board::draw_board(
+        &cr,
+        480,
+        480,
+        &session,
+        None,
+        Some((7, MoveQuality::Blunder)),
+    );
+
+    surface.flush();
+    let path = std::env::temp_dir().join("rs-board-badge-top.png");
+    let mut file = std::fs::File::create(&path).expect("create png");
+    surface.write_to_png(&mut file).expect("write png");
+    println!("wrote {}", path.display());
+}
