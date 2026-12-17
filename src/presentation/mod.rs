@@ -189,6 +189,10 @@ impl App {
         let session = self.session.clone();
         let board = self.board.clone();
         let status = self.status.clone();
+        let moves = self.moves.clone();
+        let updating = self.updating.clone();
+        let history = self.history.clone();
+        let games_list = self.games_list.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
             let result = {
                 let slot = engine.borrow();
@@ -198,7 +202,43 @@ impl App {
                 Some(Ok(mv)) => {
                     let applied = session.borrow_mut().play_coordinate_move(&mv);
                     match applied {
-                        Ok(()) => board.queue_draw(),
+                        Ok(()) => {
+                            // The engine's move must update the move list and
+                            // the game-over state, not just the board.
+                            let (history_san, inspected, over, outcome) = {
+                                let session = session.borrow();
+                                (
+                                    session
+                                        .history()
+                                        .iter()
+                                        .map(|record| record.san.clone())
+                                        .collect::<Vec<_>>(),
+                                    session.inspected_index(),
+                                    session.is_game_over(),
+                                    session.outcome(),
+                                )
+                            };
+                            updating.set(true);
+                            rebuild_move_list(&moves, &history_san, inspected);
+                            updating.set(false);
+                            board.queue_draw();
+
+                            if over {
+                                let text = outcome.unwrap_or_else(|| "*".to_owned());
+                                status.set_text(&format!("game over: {text}"));
+                                // Record the finished game in the history.
+                                let entry = session.borrow().to_history_entry("Local game");
+                                if let Some(entry) = entry {
+                                    let mut history = history.borrow_mut();
+                                    if history.entries().last() != Some(&entry) {
+                                        let _ = history.record(entry);
+                                        let _ = history
+                                            .save(&crate::application::history::default_path());
+                                        rebuild_games_list(&games_list, &history);
+                                    }
+                                }
+                            }
+                        }
                         Err(error) => {
                             status.set_text(&format!("engine move {mv} rejected: {error}"))
                         }
