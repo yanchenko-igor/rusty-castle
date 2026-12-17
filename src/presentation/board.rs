@@ -110,9 +110,75 @@ fn draw_badge(
     cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
     let _ = cr.fill();
 
-    // The mark itself, centred in the badge. "??" is wider than the others, so
-    // the font size shrinks to fit.
+    // The mark itself, centred in the badge.
+    draw_mark(cr, quality, cx, cy, cell);
+}
+
+/// Draws the grade's mark in white, centred in the badge.
+///
+/// The star, check and arrow are drawn as paths instead of text: Cairo's toy
+/// font API picks a single face and does not fall back per glyph, so a common
+/// font such as Nimbus Sans has no ★ or ✓ and those badges came out blank.
+/// The remaining marks are plain ASCII punctuation, which every font has.
+fn draw_mark(cr: &gtk4::cairo::Context, quality: MoveQuality, cx: f64, cy: f64, cell: f64) {
+    cr.set_source_rgb(1.0, 1.0, 1.0);
+    match quality {
+        MoveQuality::Best => draw_star(cr, cx, cy, cell * 0.105),
+        MoveQuality::Good => draw_check(cr, cx, cy, cell),
+        MoveQuality::Forced => draw_arrow(cr, cx, cy, cell),
+        _ => draw_text_mark(cr, quality, cx, cy, cell),
+    }
+}
+
+/// Draws a five-pointed star, the mark for the engine's first choice.
+fn draw_star(cr: &gtk4::cairo::Context, cx: f64, cy: f64, radius: f64) {
+    let inner = radius * 0.42;
+    cr.new_path();
+    for point in 0..10 {
+        let angle = -std::f64::consts::FRAC_PI_2 + point as f64 * std::f64::consts::PI / 5.0;
+        let r = if point % 2 == 0 { radius } else { inner };
+        let x = cx + r * angle.cos();
+        let y = cy + r * angle.sin();
+        if point == 0 {
+            cr.move_to(x, y);
+        } else {
+            cr.line_to(x, y);
+        }
+    }
+    cr.close_path();
+    let _ = cr.fill();
+}
+
+/// Draws a check mark, the mark for a sound move.
+fn draw_check(cr: &gtk4::cairo::Context, cx: f64, cy: f64, cell: f64) {
+    cr.set_line_width(cell * 0.045);
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    cr.set_line_join(gtk4::cairo::LineJoin::Round);
+    cr.new_path();
+    cr.move_to(cx - cell * 0.085, cy + cell * 0.005);
+    cr.line_to(cx - cell * 0.02, cy + cell * 0.07);
+    cr.line_to(cx + cell * 0.095, cy - cell * 0.075);
+    let _ = cr.stroke();
+}
+
+/// Draws an arrow, the mark for a move that had no alternative.
+fn draw_arrow(cr: &gtk4::cairo::Context, cx: f64, cy: f64, cell: f64) {
+    cr.set_line_width(cell * 0.04);
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    cr.set_line_join(gtk4::cairo::LineJoin::Round);
+    cr.new_path();
+    cr.move_to(cx - cell * 0.09, cy);
+    cr.line_to(cx + cell * 0.07, cy);
+    cr.move_to(cx + cell * 0.025, cy - cell * 0.055);
+    cr.line_to(cx + cell * 0.07, cy);
+    cr.line_to(cx + cell * 0.025, cy + cell * 0.055);
+    let _ = cr.stroke();
+}
+
+/// Draws the punctuation marks (`!`, `?`, `?!`, `??`) with the system font.
+fn draw_text_mark(cr: &gtk4::cairo::Context, quality: MoveQuality, cx: f64, cy: f64, cell: f64) {
     let symbol = quality.symbol();
+    // "??" is wider than the others, so the font size shrinks to fit.
     let size = if symbol.len() > 1 {
         cell * 0.18
     } else {
@@ -125,7 +191,6 @@ fn draw_badge(
         gtk4::cairo::FontWeight::Bold,
     );
     if let Ok(extents) = cr.text_extents(symbol) {
-        cr.set_source_rgb(1.0, 1.0, 1.0);
         cr.move_to(
             cx - extents.width() / 2.0 - extents.x_bearing(),
             cy - extents.height() / 2.0 - extents.y_bearing(),

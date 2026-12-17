@@ -105,3 +105,75 @@ fn renders_a_badge_on_a_top_rank_square() {
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());
 }
+
+/// Counts light pixels inside a badge, proving that its mark was drawn.
+fn badge_light_pixels(quality: rs_board::application::review::MoveQuality, square: usize) -> usize {
+    let session = Session::default();
+    let mut surface =
+        gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 480, 480).expect("surface");
+    {
+        let cr = gtk4::cairo::Context::new(&surface).expect("context");
+        rs_board::presentation::board::draw_board(
+            &cr,
+            480,
+            480,
+            &session,
+            None,
+            Some((square, quality)),
+        );
+    }
+    surface.flush();
+
+    let cell = 480.0 / 8.0;
+    let radius = cell * 0.17;
+    let cx = (square % 8) as f64 * cell + cell - radius - cell * 0.02;
+    let cy = (square / 8) as f64 * cell + radius + cell * 0.02;
+    let stride = surface.stride() as usize;
+    let data = surface.data().expect("surface data");
+    let mut light = 0;
+    for y in 0..480usize {
+        for x in 0..480usize {
+            let dx = x as f64 + 0.5 - cx;
+            let dy = y as f64 + 0.5 - cy;
+            if dx * dx + dy * dy > radius * radius {
+                continue;
+            }
+            let offset = y * stride + x * 4;
+            let word = u32::from_ne_bytes([
+                data[offset],
+                data[offset + 1],
+                data[offset + 2],
+                data[offset + 3],
+            ]);
+            let (r, g, b) = ((word >> 16) & 0xff, (word >> 8) & 0xff, word & 0xff);
+            if r > 180 && g > 180 && b > 180 {
+                light += 1;
+            }
+        }
+    }
+    light
+}
+
+#[test]
+fn every_grade_draws_a_visible_mark() {
+    use rs_board::application::review::MoveQuality;
+
+    // A font glyph for ★ or ✓ is missing from many fonts, and Cairo's toy text
+    // API does not fall back: those badges used to be empty circles.
+    let qualities = [
+        MoveQuality::Best,
+        MoveQuality::Excellent,
+        MoveQuality::Good,
+        MoveQuality::Forced,
+        MoveQuality::Inaccuracy,
+        MoveQuality::Mistake,
+        MoveQuality::Blunder,
+    ];
+    for (index, quality) in qualities.iter().enumerate() {
+        let light = badge_light_pixels(*quality, index);
+        assert!(
+            light >= 5,
+            "{quality:?} badge shows no mark ({light} light pixels)"
+        );
+    }
+}
