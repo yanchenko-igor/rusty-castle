@@ -45,6 +45,7 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Training mode: guess the move with navigation disabled
 - Clocks: incremental and per-move, stopping on game end
 - Window preferences persisted across sessions
+- Game history, moves, and reviews stored in a local SQLite database; PGN import/export preserved
 - Board coordinates and single-instance application
 
 ### Not yet implemented

@@ -1,10 +1,9 @@
 //! Game history: every game played, kept for review.
 //!
 //! This is not tournament-specific. A game is recorded when it ends, whether
-//! it was played locally, against an engine, or inside a tournament. The
-//! history is a PGN collection, so it can be exported and reopened.
-
-use std::path::{Path, PathBuf};
+//! it was played locally, against an engine, or inside a tournament. The live
+//! data is persisted by [`crate::adapters::history_store`]; PGN remains the
+//! import/export format for files.
 
 use crate::{
     Error,
@@ -196,35 +195,4 @@ impl GameHistory {
             entries: games.iter().map(HistoryEntry::from_game).collect(),
         })
     }
-
-    /// Writes the history to a file, replacing it atomically.
-    pub fn save(&self, path: &Path) -> Result<(), Error> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| Error::InvalidInput(format!("mkdir failed: {error}")))?;
-        }
-        let temporary = path.with_extension("tmp");
-        std::fs::write(&temporary, self.to_pgn())
-            .map_err(|error| Error::InvalidInput(format!("write failed: {error}")))?;
-        std::fs::rename(&temporary, path)
-            .map_err(|error| Error::InvalidInput(format!("rename failed: {error}")))
-    }
-
-    /// Loads a history, returning an empty one when the file is absent.
-    pub fn load(path: &Path) -> Result<Self, Error> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::from_pgn(&text),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(Error::InvalidInput(format!("read failed: {error}"))),
-        }
-    }
-}
-
-/// Default history location, honouring `XDG_DATA_HOME`.
-pub fn default_path() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("rs-board").join("history.pgn")
 }

@@ -1,6 +1,7 @@
 //! External representations and services, independent of GTK.
 
 pub mod engines;
+pub mod history_store;
 pub mod notation;
 pub mod pgn;
 pub mod preferences;

@@ -70,6 +70,8 @@ struct App {
     review_output: gtk::Label,
     /// Every game played, local or tournament.
     history: Rc<RefCell<crate::application::history::GameHistory>>,
+    /// SQLite store that persists the history.
+    history_store: Rc<RefCell<crate::adapters::history_store::HistoryStore>>,
     /// The history entry the session's game came from, when it is a stored one.
     ///
     /// A finished review is saved back onto that entry.
@@ -130,6 +132,7 @@ impl App {
                             results: &self.results,
                             games_list: &self.games_list,
                             history: &self.history,
+                            history_store: &self.history_store,
                             history_index: &self.history_index,
                         },
                     );
@@ -192,7 +195,7 @@ impl App {
         if let Some(index) = history.len().checked_sub(1) {
             self.history_index.set(Some(index));
         }
-        let _ = history.save(&crate::application::history::default_path());
+        let _ = self.history_store.borrow_mut().save(&history);
         rebuild_games_list(&self.games_list, &history);
     }
 
@@ -216,6 +219,7 @@ impl App {
         let moves = self.moves.clone();
         let updating = self.updating.clone();
         let history = self.history.clone();
+        let history_store = self.history_store.clone();
         let history_index = self.history_index.clone();
         let review = self.review.clone();
         let review_output = self.review_output.clone();
@@ -267,8 +271,7 @@ impl App {
                                     let mut history = history.borrow_mut();
                                     if history.entries().last() != Some(&entry) {
                                         let _ = history.record(entry);
-                                        let _ = history
-                                            .save(&crate::application::history::default_path());
+                                        let _ = history_store.borrow_mut().save(&history);
                                         rebuild_games_list(&games_list, &history);
                                     }
                                     if let Some(index) = history.len().checked_sub(1) {
@@ -342,6 +345,26 @@ fn build_ui(app: &Application) {
     review_output.set_wrap(true);
     review_output.add_css_class("dim-label");
 
+    let history_path = crate::adapters::history_store::default_path();
+    let (history_store, history, history_error) =
+        match crate::adapters::history_store::HistoryStore::open(&history_path) {
+            Ok(store) => match store.load() {
+                Ok(history) => (store, history, None),
+                Err(error) => (
+                    crate::adapters::history_store::HistoryStore::open_in_memory()
+                        .expect("in-memory history database"),
+                    crate::application::history::GameHistory::new(),
+                    Some(error),
+                ),
+            },
+            Err(error) => (
+                crate::adapters::history_store::HistoryStore::open_in_memory()
+                    .expect("in-memory history database"),
+                crate::application::history::GameHistory::new(),
+                Some(error),
+            ),
+        };
+
     let app_state = Rc::new(App {
         session,
         engine,
@@ -362,12 +385,8 @@ fn build_ui(app: &Application) {
         results: results.clone(),
         games_list: games_list.clone(),
         review_output: review_output.clone(),
-        history: Rc::new(RefCell::new(
-            crate::application::history::GameHistory::load(
-                &crate::application::history::default_path(),
-            )
-            .unwrap_or_default(),
-        )),
+        history: Rc::new(RefCell::new(history)),
+        history_store: Rc::new(RefCell::new(history_store)),
         history_index: Rc::new(std::cell::Cell::new(None)),
         review: Rc::new(RefCell::new(crate::application::review::Review::new())),
         window: window.clone(),
@@ -433,6 +452,11 @@ fn build_ui(app: &Application) {
     {
         let history = app_state.history.borrow();
         rebuild_games_list(&app_state.games_list, &history);
+    }
+    if let Some(error) = history_error {
+        app_state
+            .status
+            .set_text(&format!("history database unavailable: {error}"));
     }
     app_state.window.present();
 }
@@ -844,6 +868,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             let session = app.session.clone();
             let board = app.board.clone();
             let game_history = app.history.clone();
+            let game_history_store = app.history_store.clone();
             let history_index = app.history_index.clone();
             gtk::glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
                 match receiver.try_recv() {
@@ -882,6 +907,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                         // Keep the review with the game, so reopening it from
                         // the history does not need another engine run.
                         let saved = save_review(
+                            &game_history_store,
                             &game_history,
                             &session.borrow(),
                             history_index.get(),
@@ -1647,6 +1673,7 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
                     results: &app.results,
                     games_list: &app.games_list,
                     history: &app.history,
+                    history_store: &app.history_store,
                     history_index: &app.history_index,
                 },
             );
@@ -1725,6 +1752,7 @@ struct RunView<'a> {
     results: &'a gtk::Label,
     games_list: &'a ListBox,
     history: &'a Rc<RefCell<crate::application::history::GameHistory>>,
+    history_store: &'a Rc<RefCell<crate::adapters::history_store::HistoryStore>>,
     history_index: &'a Rc<std::cell::Cell<Option<usize>>>,
 }
 
@@ -1739,6 +1767,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
         results,
         games_list,
         history,
+        history_store,
         history_index,
     } = view;
     let taken = run.borrow_mut().take();
@@ -1792,6 +1821,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
     let results = results.clone();
     let games_list = games_list.clone();
     let history = history.clone();
+    let history_store = history_store.clone();
     let history_index = history_index.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         loop {
@@ -1860,7 +1890,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
                         let entry = current.history_entry(game);
                         let mut history = history.borrow_mut();
                         let _ = history.record(entry);
-                        let _ = history.save(&crate::application::history::default_path());
+                        let _ = history_store.borrow_mut().save(&history);
                         if let Some(index) = history.len().checked_sub(1) {
                             history_index.set(Some(index));
                         }
@@ -2044,6 +2074,7 @@ fn describe_result(result: crate::application::tournament::GameResult) -> &'stat
 /// one the entry describes; a game extended with new moves leaves the entry
 /// untouched.
 fn save_review(
+    store: &Rc<RefCell<crate::adapters::history_store::HistoryStore>>,
     history: &Rc<RefCell<crate::application::history::GameHistory>>,
     session: &Session,
     index: Option<usize>,
@@ -2058,9 +2089,7 @@ fn save_review(
     let start_fen = session.start_fen();
     let mut history = history.borrow_mut();
     if history.attach_review(index, &moves, start_fen.as_deref(), review.clone()) {
-        return history
-            .save(&crate::application::history::default_path())
-            .is_ok();
+        return store.borrow_mut().save(&history).is_ok();
     }
     false
 }

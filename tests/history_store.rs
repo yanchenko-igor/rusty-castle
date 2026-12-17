@@ -1,0 +1,171 @@
+//! SQLite history persistence.
+
+use rs_board::adapters::history_store::HistoryStore;
+use rs_board::application::analysis::Score;
+use rs_board::application::history::{GameHistory, HistoryEntry};
+use rs_board::application::review::{MoveQuality, Review};
+
+fn entry(white: &str, moves: &[&str]) -> HistoryEntry {
+    HistoryEntry {
+        source: "Local game".to_owned(),
+        white: white.to_owned(),
+        black: "Black".to_owned(),
+        result: "1-0".to_owned(),
+        moves: moves.iter().map(|mv| (*mv).to_owned()).collect(),
+        start_fen: None,
+        review: None,
+    }
+}
+
+/// Two plies with a mate score after them, so both score kinds round-trip.
+fn reviewed_game() -> HistoryEntry {
+    let moves = vec![
+        ("e4".to_owned(), "e2e4".to_owned()),
+        ("e5".to_owned(), "e7e5".to_owned()),
+    ];
+    let scores = [
+        Some(Score::Centipawns(20)),
+        Some(Score::Centipawns(-20)),
+        Some(Score::Mate(2)),
+    ];
+    let bests = [Some("e2e4".to_owned()), Some("e7e5".to_owned()), None];
+    let mut game = entry("Reviewed", &["e4", "e5"]);
+    game.review = Some(Review::from_scores(&moves, &scores, &bests));
+    game
+}
+
+fn temp_path(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("rs-board-store-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.join("history.sqlite3")
+}
+
+#[test]
+fn a_new_database_starts_empty() {
+    let path = temp_path("empty");
+    let store = HistoryStore::open(&path).expect("open");
+    assert!(store.load().expect("load").is_empty());
+    assert!(path.exists());
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn games_moves_and_reviews_survive_a_reopen() {
+    let path = temp_path("reopen");
+    let mut history = GameHistory::new();
+    history
+        .record(entry("Plain", &["d4", "d5"]))
+        .expect("record");
+    history.record(reviewed_game()).expect("record");
+
+    {
+        let mut store = HistoryStore::open(&path).expect("open");
+        store.save(&history).expect("save");
+    }
+
+    let store = HistoryStore::open(&path).expect("reopen");
+    let loaded = store.load().expect("load");
+    assert_eq!(loaded.len(), 2);
+    assert_eq!(
+        loaded.get(0).expect("plain"),
+        &entry("Plain", &["d4", "d5"])
+    );
+    let reviewed = loaded.get(1).expect("reviewed");
+    assert_eq!(reviewed.moves, ["e4", "e5"]);
+    let review = reviewed.review.as_ref().expect("saved review");
+    assert_eq!(review.quality(1), Some(MoveQuality::Best));
+    assert_eq!(review.scores().len(), 3);
+    assert_eq!(review.evaluation(2), Some(30_000 - 2));
+
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn saving_replaces_the_previous_contents() {
+    let path = temp_path("replace");
+    let mut store = HistoryStore::open(&path).expect("open");
+
+    let mut first = GameHistory::new();
+    first.record(reviewed_game()).expect("record");
+    store.save(&first).expect("save first");
+
+    let mut second = GameHistory::new();
+    second.record(entry("Second", &["d4"])).expect("record");
+    store.save(&second).expect("save second");
+
+    let loaded = store.load().expect("load");
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded.get(0).expect("game").white, "Second");
+
+    // The old game's rows were removed with it, reviews included.
+    let conn = rusqlite::Connection::open(&path).expect("raw connection");
+    let reviews: i64 = conn
+        .query_row("SELECT count(*) FROM reviews", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(reviews, 0);
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn a_long_review_is_stored_and_restored() {
+    use rs_board::application::reviewer::line_from_san;
+
+    let mut sans = Vec::new();
+    for _ in 0..24 {
+        sans.extend(["Nf3", "Nf6", "Ng1", "Ng8"].map(str::to_owned));
+    }
+    sans.extend(["Nf3", "Nf6"].map(str::to_owned));
+    let line = line_from_san(None, &sans).expect("line");
+    let scores: Vec<Option<Score>> = (0..=sans.len())
+        .map(|ply| Some(Score::Centipawns(ply as i32 - 50)))
+        .collect();
+    let bests = vec![None; scores.len()];
+    let review = Review::from_scores(&line.moves, &scores, &bests);
+
+    let mut game = entry("Long", &[]);
+    game.moves = sans;
+    game.review = Some(review.clone());
+
+    let path = temp_path("long");
+    let mut store = HistoryStore::open(&path).expect("open");
+    let mut history = GameHistory::new();
+    history.record(game).expect("record");
+    store.save(&history).expect("save");
+
+    let loaded = store.load().expect("load");
+    assert_eq!(loaded.get(0).expect("game").review, Some(review));
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn the_schema_exposes_moves_and_review_positions() {
+    let path = temp_path("schema");
+    let mut store = HistoryStore::open(&path).expect("open");
+    let mut history = GameHistory::new();
+    history.record(reviewed_game()).expect("record");
+    store.save(&history).expect("save");
+
+    let conn = rusqlite::Connection::open(&path).expect("raw connection");
+    let uci: String = conn
+        .query_row("SELECT uci FROM game_moves WHERE ply = 1", [], |row| {
+            row.get(0)
+        })
+        .expect("move row");
+    assert_eq!(uci, "e2e4");
+    let kinds: Vec<Option<String>> = conn
+        .prepare("SELECT kind FROM review_positions ORDER BY ply")
+        .expect("prepare")
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(
+        kinds,
+        [
+            Some("cp".to_owned()),
+            Some("cp".to_owned()),
+            Some("mate".to_owned())
+        ]
+    );
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}

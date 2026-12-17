@@ -196,6 +196,19 @@ impl Review {
         &self.verdicts
     }
 
+    /// The per-position scores, 0 being the start position.
+    ///
+    /// Exposed so a store can persist the engine data without duplicating the
+    /// grading rules.
+    pub fn scores(&self) -> &[Option<Score>] {
+        &self.scores
+    }
+
+    /// The engine's preferred move per position, 0 being the start position.
+    pub fn bests(&self) -> &[Option<String>] {
+        &self.bests
+    }
+
     pub fn is_empty(&self) -> bool {
         self.verdicts.is_empty()
     }

@@ -82,26 +82,16 @@ fn fn02_nonstandard_start_survives_a_round_trip() {
 
 #[test]
 fn fn02_history_saves_and_loads() {
-    let dir = std::env::temp_dir().join("rs-board-history-test");
-    let path = dir.join("history.pgn");
-    let _ = std::fs::remove_dir_all(&dir);
+    use rs_board::adapters::history_store::HistoryStore;
 
+    let mut store = HistoryStore::open_in_memory().expect("store");
     let mut history = GameHistory::new();
     history.record(entry("A", "B", &["e4"])).expect("record");
-    history.save(&path).expect("save");
+    store.save(&history).expect("save");
 
-    let loaded = GameHistory::load(&path).expect("load");
+    let loaded = store.load().expect("load");
     assert_eq!(loaded.len(), 1);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn fn02_missing_history_file_is_empty() {
-    let path = std::env::temp_dir().join("rs-board-no-such-history.pgn");
-    let _ = std::fs::remove_file(&path);
-    let history = GameHistory::load(&path).expect("load");
-    assert!(history.is_empty());
+    assert_eq!(loaded.get(0).expect("game").moves, ["e4"]);
 }
 
 #[test]
