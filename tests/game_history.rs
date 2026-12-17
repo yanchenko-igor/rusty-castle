@@ -12,6 +12,7 @@ fn entry(white: &str, black: &str, moves: &[&str]) -> HistoryEntry {
         result: "1-0".to_owned(),
         moves: moves.iter().map(|mv| (*mv).to_owned()).collect(),
         start_fen: None,
+        review: None,
     }
 }
 
@@ -138,4 +139,89 @@ fn fn02_newest_first_rows_match_the_game_they_show() {
     assert!(history.get_newest_first(2).is_none());
     // Storage order is untouched.
     assert_eq!(history.get(0).expect("oldest").white, "Short");
+}
+
+#[test]
+fn fn02_a_review_is_saved_with_the_game() {
+    use rs_board::application::analysis::Score;
+    use rs_board::application::review::Review;
+
+    let moves = vec![
+        ("e4".to_owned(), "e2e4".to_owned()),
+        ("e5".to_owned(), "e7e5".to_owned()),
+    ];
+    let scores = [
+        Some(Score::Centipawns(20)),
+        Some(Score::Centipawns(-20)),
+        Some(Score::Mate(2)),
+    ];
+    let bests = [Some("e2e4".to_owned()), Some("e7e5".to_owned()), None];
+    let review = Review::from_scores(&moves, &scores, &bests);
+
+    let mut game = entry("A", "B", &["e4", "e5"]);
+    game.review = Some(review.clone());
+    let mut history = GameHistory::new();
+    history.record(game).expect("record");
+
+    let text = history.to_pgn();
+    assert!(text.contains("X-Review"), "{text}");
+    let reparsed = GameHistory::from_pgn(&text).expect("parse");
+    assert_eq!(reparsed.get(0).expect("game").review, Some(review));
+}
+
+#[test]
+fn fn02_attach_review_only_to_the_matching_game() {
+    use rs_board::application::review::Review;
+
+    let mut history = GameHistory::new();
+    history
+        .record(entry("A", "B", &["e4", "e5"]))
+        .expect("record");
+    history.record(entry("C", "D", &["d4"])).expect("record");
+
+    let moves = vec!["d4".to_owned()];
+    let review = Review::default();
+    assert!(history.attach_review(1, &moves, None, review.clone()));
+    assert_eq!(history.get(1).expect("game").review, Some(review));
+
+    // A review of different moves must not be stored on this entry.
+    let other = vec!["e4".to_owned()];
+    assert!(!history.attach_review(0, &other, None, Review::default()));
+    assert!(history.get(0).expect("game").review.is_none());
+    assert!(!history.attach_review(9, &moves, None, Review::default()));
+}
+
+#[test]
+fn fn02_a_long_review_survives_the_pgn_round_trip() {
+    use rs_board::application::analysis::Score;
+    use rs_board::application::review::Review;
+    use rs_board::application::reviewer::line_from_san;
+
+    // 98 plies of legal shuffling, the length of the game that exposed the
+    // row-mapping bug.
+    let mut sans = Vec::new();
+    for _ in 0..24 {
+        sans.extend(["Nf3", "Nf6", "Ng1", "Ng8"].map(str::to_owned));
+    }
+    sans.extend(["Nf3", "Nf6"].map(str::to_owned));
+    assert_eq!(sans.len(), 98);
+
+    let line = line_from_san(None, &sans).expect("line");
+    let scores: Vec<Option<Score>> = (0..=sans.len())
+        .map(|ply| Some(Score::Centipawns(ply as i32 - 50)))
+        .collect();
+    let bests = vec![None; scores.len()];
+    let review = Review::from_scores(&line.moves, &scores, &bests);
+
+    let mut game = entry("Long", "Game", &[]);
+    game.moves = sans.clone();
+    game.review = Some(review.clone());
+    let mut history = GameHistory::new();
+    history.record(game).expect("record");
+
+    let text = history.to_pgn();
+    let reparsed = GameHistory::from_pgn(&text).expect("parse");
+    let restored = reparsed.get(0).expect("game");
+    assert_eq!(restored.moves, sans);
+    assert_eq!(restored.review, Some(review));
 }

@@ -275,6 +275,7 @@ impl TournamentRun {
             },
             moves: game.moves.clone(),
             start_fen: None,
+            review: None,
         }
     }
 

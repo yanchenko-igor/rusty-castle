@@ -313,3 +313,57 @@ done
     session.inspect_ply(1).expect("inspect");
     assert_eq!(badge_for(&session, &review), Some((36, MoveQuality::Best)));
 }
+
+#[test]
+fn a_review_round_trips_through_its_pgn_tag() {
+    let moves = line();
+    let scores = [
+        score(20),
+        score(-20),
+        Some(Score::Mate(3)),
+        score(-25),
+        score(30),
+    ];
+    let bests = [
+        Some("e2e4".to_owned()),
+        Some("e7e5".to_owned()),
+        Some("d1h5".to_owned()),
+        None,
+        None,
+    ];
+    let review = Review::from_scores(&moves, &scores, &bests);
+
+    let tag = review.to_pgn_tag();
+    assert!(
+        !tag.contains('"'),
+        "tag value must be safe inside PGN quotes"
+    );
+
+    let restored = Review::from_pgn_tag(&tag, &moves).expect("decode");
+    assert_eq!(restored, review);
+    assert_eq!(restored.evaluations(), review.evaluations());
+    assert_eq!(restored.summary(), review.summary());
+}
+
+#[test]
+fn a_malformed_review_tag_is_ignored() {
+    let moves = line();
+    assert!(Review::from_pgn_tag("", &moves).is_none());
+    assert!(Review::from_pgn_tag("v1|c20|", &moves).is_none());
+    assert!(Review::from_pgn_tag("v1|x20|e2e4", &moves).is_none());
+    assert!(Review::from_pgn_tag("v2|c20|-", &moves).is_none());
+}
+
+#[test]
+fn a_hostile_engine_token_cannot_corrupt_the_pgn_tag() {
+    let moves = vec![("e4".to_owned(), "e2e4".to_owned())];
+    let scores = [score(0), score(0)];
+    let bests = [Some("e2e4\"\n".to_owned()), None];
+    let review = Review::from_scores(&moves, &scores, &bests);
+
+    let tag = review.to_pgn_tag();
+    assert!(!tag.contains('"'));
+    assert!(!tag.contains('\n'));
+    // The unusable token is stored as "no best move".
+    assert_eq!(tag.rsplit_once('|').expect("sections").1, "-,-");
+}

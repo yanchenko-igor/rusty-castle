@@ -206,6 +206,67 @@ impl Review {
         self.bests.clear();
     }
 
+    /// Encodes the engine data for storage in a PGN tag.
+    ///
+    /// Only the per-position scores and best moves are stored; the grades are
+    /// recomputed from them on the way back in, so the grading rules stay in
+    /// one place. The value contains no quotes, which keeps it a valid PGN tag.
+    pub fn to_pgn_tag(&self) -> String {
+        let scores = self
+            .scores
+            .iter()
+            .map(|score| match score {
+                None => "-".to_owned(),
+                Some(Score::Centipawns(value)) => format!("c{value}"),
+                Some(Score::Mate(value)) => format!("m{value}"),
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let bests = self
+            .bests
+            .iter()
+            // A malformed engine token must not write a quote, comma or pipe
+            // into the tag and corrupt the PGN file.
+            .map(|best| {
+                best.as_deref()
+                    .filter(|best| best.chars().all(|c| c.is_ascii_alphanumeric()))
+                    .unwrap_or("-")
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("v1|{scores}|{bests}")
+    }
+
+    /// Reads a review written by [`Review::to_pgn_tag`].
+    ///
+    /// `moves` are the game's moves as `(san, uci)`; the grades are rebuilt
+    /// against them. A malformed tag yields `None` rather than making the whole
+    /// history unreadable.
+    pub fn from_pgn_tag(tag: &str, moves: &[(String, String)]) -> Option<Self> {
+        let rest = tag.strip_prefix("v1|")?;
+        let (scores, bests) = rest.split_once('|')?;
+        let scores: Vec<Option<Score>> = if scores.is_empty() {
+            Vec::new()
+        } else {
+            scores
+                .split(',')
+                .map(parse_score_tag)
+                .collect::<Option<Vec<_>>>()?
+        };
+        let bests: Vec<Option<String>> = if bests.is_empty() {
+            Vec::new()
+        } else {
+            bests
+                .split(',')
+                .map(|token| (token != "-").then(|| token.to_owned()))
+                .collect()
+        };
+        if scores.len() != bests.len() {
+            return None;
+        }
+        Some(Self::from_scores(moves, &scores, &bests))
+    }
+
     /// The verdict for a ply (1 is the first move).
     pub fn get(&self, ply: usize) -> Option<&Verdict> {
         self.verdicts.iter().find(|verdict| verdict.ply == ply)
@@ -265,6 +326,24 @@ impl Review {
              inaccuracy {inaccuracy} · mistake {mistake} · blunder {blunder}"
         ))
     }
+}
+
+/// Parses one score token of a stored review: `-`, `c<centipawns>` or
+/// `m<mate in moves>`.
+fn parse_score_tag(token: &str) -> Option<Option<Score>> {
+    if token == "-" {
+        return Some(None);
+    }
+    if let Some(value) = token.strip_prefix('c') {
+        return value
+            .parse()
+            .ok()
+            .map(|value| Some(Score::Centipawns(value)));
+    }
+    if let Some(value) = token.strip_prefix('m') {
+        return value.parse().ok().map(|value| Some(Score::Mate(value)));
+    }
+    None
 }
 
 /// Grades one move from the scores around it.

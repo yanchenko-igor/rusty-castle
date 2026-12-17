@@ -476,6 +476,7 @@ impl Session {
                 .map(|record| record.san.clone())
                 .collect(),
             start_fen: (self.start.fen() != Position::default().fen()).then(|| self.start.fen()),
+            review: None,
         })
     }
 

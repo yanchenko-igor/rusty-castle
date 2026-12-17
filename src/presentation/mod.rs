@@ -66,8 +66,14 @@ struct App {
     results: gtk::Label,
     /// The list of finished games, clickable for review.
     games_list: gtk::ListBox,
+    /// The summary of the review for the selected game.
+    review_output: gtk::Label,
     /// Every game played, local or tournament.
     history: Rc<RefCell<crate::application::history::GameHistory>>,
+    /// The history entry the session's game came from, when it is a stored one.
+    ///
+    /// A finished review is saved back onto that entry.
+    history_index: Rc<std::cell::Cell<Option<usize>>>,
     /// The engine's verdict on each move of the game being reviewed.
     ///
     /// Empty until a review has run, so an ordinary game shows no marks.
@@ -124,6 +130,7 @@ impl App {
                             results: &self.results,
                             games_list: &self.games_list,
                             history: &self.history,
+                            history_index: &self.history_index,
                         },
                     );
                 }
@@ -147,6 +154,12 @@ impl App {
         match result {
             Ok(()) => {
                 self.entry.set_text("");
+                // A played move makes this a different game from any stored one.
+                if self.history_index.get().is_some() {
+                    self.history_index.set(None);
+                    self.review.borrow_mut().reset();
+                    self.review_output.set_text("");
+                }
                 self.refresh();
                 self.record_if_finished();
                 self.ask_engine();
@@ -170,9 +183,15 @@ impl App {
         let mut history = self.history.borrow_mut();
         // Avoid recording the same game twice.
         if history.entries().last() == Some(&entry) {
+            if let Some(index) = history.len().checked_sub(1) {
+                self.history_index.set(Some(index));
+            }
             return;
         }
         let _ = history.record(entry);
+        if let Some(index) = history.len().checked_sub(1) {
+            self.history_index.set(Some(index));
+        }
         let _ = history.save(&crate::application::history::default_path());
         rebuild_games_list(&self.games_list, &history);
     }
@@ -197,6 +216,9 @@ impl App {
         let moves = self.moves.clone();
         let updating = self.updating.clone();
         let history = self.history.clone();
+        let history_index = self.history_index.clone();
+        let review = self.review.clone();
+        let review_output = self.review_output.clone();
         let games_list = self.games_list.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
             let result = {
@@ -208,6 +230,13 @@ impl App {
                     let applied = session.borrow_mut().play_coordinate_move(&mv);
                     match applied {
                         Ok(()) => {
+                            // The engine's move makes this a different game from
+                            // any stored one, as with a human move.
+                            if history_index.get().is_some() {
+                                history_index.set(None);
+                                review.borrow_mut().reset();
+                                review_output.set_text("");
+                            }
                             // The engine's move must update the move list and
                             // the game-over state, not just the board.
                             let (history_san, inspected, over, outcome) = {
@@ -241,6 +270,9 @@ impl App {
                                         let _ = history
                                             .save(&crate::application::history::default_path());
                                         rebuild_games_list(&games_list, &history);
+                                    }
+                                    if let Some(index) = history.len().checked_sub(1) {
+                                        history_index.set(Some(index));
                                     }
                                 }
                             }
@@ -305,6 +337,11 @@ fn build_ui(app: &Application) {
     let games_list = gtk::ListBox::new();
     games_list.set_selection_mode(gtk::SelectionMode::Single);
 
+    let review_output = gtk::Label::new(Some(""));
+    review_output.set_xalign(0.0);
+    review_output.set_wrap(true);
+    review_output.add_css_class("dim-label");
+
     let app_state = Rc::new(App {
         session,
         engine,
@@ -324,12 +361,14 @@ fn build_ui(app: &Application) {
         run_button: run_button.clone(),
         results: results.clone(),
         games_list: games_list.clone(),
+        review_output: review_output.clone(),
         history: Rc::new(RefCell::new(
             crate::application::history::GameHistory::load(
                 &crate::application::history::default_path(),
             )
             .unwrap_or_default(),
         )),
+        history_index: Rc::new(std::cell::Cell::new(None)),
         review: Rc::new(RefCell::new(crate::application::review::Review::new())),
         window: window.clone(),
     });
@@ -523,17 +562,18 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
     variant_dropdown.set_selected(0);
     tab.append(&variant_dropdown);
     {
-        let session = app.session.clone();
-        let status = app.status.clone();
-        let board = app.board.clone();
+        let app = app.clone();
         variant_dropdown.connect_selected_notify(move |dropdown| {
             let index = dropdown.selected() as usize;
             let Some(profile) = crate::domain::variants::PROFILES.get(index) else {
                 return;
             };
-            session.borrow_mut().new_variant_game(profile.variant);
-            board.queue_draw();
-            status.set_text(&format!("new {} game", profile.name));
+            app.session.borrow_mut().new_variant_game(profile.variant);
+            app.history_index.set(None);
+            app.review.borrow_mut().reset();
+            app.review_output.set_text("");
+            app.refresh();
+            app.status.set_text(&format!("new {} game", profile.name));
         });
     }
 
@@ -658,6 +698,10 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
         .build();
     panel.append(&games_scroll);
 
+    // The review summary for the selected game: restored from its saved
+    // review, or filled in by a new review run.
+    let review_output = app.review_output.clone();
+
     {
         let app = app.clone();
         let games_list = app.games_list.clone();
@@ -667,9 +711,15 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                 return;
             }
             let Some(row) = row else { return };
-            let history = app.history.borrow();
-            let Some(entry) = history.get_newest_first(row.index() as usize) else {
-                return;
+            let (index, entry) = {
+                let history = app.history.borrow();
+                let Some(index) = history.index_newest_first(row.index() as usize) else {
+                    return;
+                };
+                let Some(entry) = history.get(index) else {
+                    return;
+                };
+                (index, entry.clone())
             };
             // Replay the chosen game into the session for review.
             let mut session = app.session.borrow_mut();
@@ -679,17 +729,40 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             {
                 return;
             }
+            let mut replayed = true;
             for san in &entry.moves {
                 if session.play_san_move(san).is_err() {
+                    replayed = false;
                     break;
                 }
             }
             drop(session);
-            // A different game is being looked at, so old grades no longer
-            // describe the moves on screen.
-            app.review.borrow_mut().reset();
+            if !replayed {
+                app.history_index.set(None);
+                app.review.borrow_mut().reset();
+                app.review_output.set_text("");
+                app.refresh();
+                app.status
+                    .set_text(&format!("could not replay {}", entry.label()));
+                return;
+            }
+            app.history_index.set(Some(index));
+            // Show the saved review at once; only reset when there is none, so
+            // a reviewed game does not need the engine run again.
+            let saved = entry.review.clone().unwrap_or_default();
+            let has_review = !saved.is_empty();
+            let saved_summary = saved.summary();
+            *app.review.borrow_mut() = saved;
             app.refresh();
-            app.status.set_text(&format!("reviewing {}", entry.label()));
+            if has_review {
+                app.review_output
+                    .set_text(saved_summary.as_deref().unwrap_or(""));
+                app.status
+                    .set_text(&format!("loaded {} with its saved review", entry.label()));
+            } else {
+                app.review_output.set_text("");
+                app.status.set_text(&format!("loaded {}", entry.label()));
+            }
         });
     }
 
@@ -699,16 +772,12 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     // Reviews the whole game: every move is graded after one engine sweep.
     let review_button = gtk::Button::with_label("Review game");
     panel.append(&review_button);
+    panel.append(&review_output);
     {
         let app = app.clone();
         let review_slot = app.review.clone();
         let moves = app.moves.clone();
         let status = app.status.clone();
-        let review_output = gtk::Label::new(Some(""));
-        review_output.set_xalign(0.0);
-        review_output.set_wrap(true);
-        review_output.add_css_class("dim-label");
-        panel.append(&review_output);
         let review_output = review_output.clone();
         review_button.connect_clicked(move |button| {
             let command = app.engine_command.borrow().clone();
@@ -774,6 +843,8 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             let updating = app.updating.clone();
             let session = app.session.clone();
             let board = app.board.clone();
+            let game_history = app.history.clone();
+            let history_index = app.history_index.clone();
             gtk::glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
                 match receiver.try_recv() {
                     Ok(crate::application::reviewer::Progress::Evaluated { done, total }) => {
@@ -788,7 +859,6 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                             .summary()
                             .unwrap_or_else(|| "no moves to grade".to_owned());
                         review_output.set_text(&summary);
-                        status.set_text("review complete");
                         button.set_sensitive(true);
                         // Re-mark the move list with the new grades.
                         let (history, inspected) = {
@@ -809,6 +879,19 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                         updating.set(false);
                         // The board draws the grade of the inspected move.
                         board.queue_draw();
+                        // Keep the review with the game, so reopening it from
+                        // the history does not need another engine run.
+                        let saved = save_review(
+                            &game_history,
+                            &session.borrow(),
+                            history_index.get(),
+                            &review,
+                        );
+                        if saved {
+                            status.set_text("review complete — saved with the game");
+                        } else {
+                            status.set_text("review complete");
+                        }
                         gtk::glib::ControlFlow::Break
                     }
                     Ok(crate::application::reviewer::Progress::Failed(message)) => {
@@ -1134,35 +1217,38 @@ fn build_move_strip(app: &Rc<App>) -> gtk::Box {
 
     let restart = gtk::Button::with_label("Restart");
     {
-        let session = app.session.clone();
-        let run = app.run.clone();
-        let board = app.board.clone();
-        let status = app.status.clone();
+        let app = app.clone();
         restart.connect_clicked(move |_| {
-            let was_tournament = run.borrow_mut().take().is_some();
+            let was_tournament = app.run.borrow_mut().take().is_some();
             if was_tournament {
-                session.borrow_mut().new_game();
-                status.set_text("left the tournament — new game");
+                app.session.borrow_mut().new_game();
             } else {
-                session.borrow_mut().restart();
-                status.set_text("game restarted");
+                app.session.borrow_mut().restart();
             }
-            board.queue_draw();
+            app.history_index.set(None);
+            app.review.borrow_mut().reset();
+            app.review_output.set_text("");
+            app.refresh();
+            if was_tournament {
+                app.status.set_text("left the tournament — new game");
+            } else {
+                app.status.set_text("game restarted");
+            }
         });
     }
     nav.append(&restart);
 
     let new_game = gtk::Button::with_label("New");
     {
-        let session = app.session.clone();
-        let run = app.run.clone();
-        let board = app.board.clone();
-        let status = app.status.clone();
+        let app = app.clone();
         new_game.connect_clicked(move |_| {
-            run.borrow_mut().take();
-            session.borrow_mut().new_game();
-            board.queue_draw();
-            status.set_text("new game");
+            app.run.borrow_mut().take();
+            app.session.borrow_mut().new_game();
+            app.history_index.set(None);
+            app.review.borrow_mut().reset();
+            app.review_output.set_text("");
+            app.refresh();
+            app.status.set_text("new game");
         });
     }
     nav.append(&new_game);
@@ -1483,7 +1569,10 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
             }
             run_button.set_sensitive(false);
             app.session.borrow_mut().new_game();
-            app.board.queue_draw();
+            app.history_index.set(None);
+            app.review.borrow_mut().reset();
+            app.review_output.set_text("");
+            app.refresh();
             app.status.set_text("tournament cancelled");
         });
     }
@@ -1558,6 +1647,7 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
                     results: &app.results,
                     games_list: &app.games_list,
                     history: &app.history,
+                    history_index: &app.history_index,
                 },
             );
         });
@@ -1582,6 +1672,9 @@ fn wire_files(app: &Rc<App>, open: &gtk::Button, save: &gtk::Button) {
                             if let Err(error) = app.session.borrow_mut().load_game(&games[0]) {
                                 app.status.set_text(&format!("{error}"));
                             } else {
+                                app.history_index.set(None);
+                                app.review.borrow_mut().reset();
+                                app.review_output.set_text("");
                                 app.refresh();
                                 if count > 1 {
                                     app.status.set_text(&format!(
@@ -1632,6 +1725,7 @@ struct RunView<'a> {
     results: &'a gtk::Label,
     games_list: &'a ListBox,
     history: &'a Rc<RefCell<crate::application::history::GameHistory>>,
+    history_index: &'a Rc<std::cell::Cell<Option<usize>>>,
 }
 
 fn advance_run(run: &RunSlot, view: RunView<'_>) {
@@ -1645,6 +1739,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
         results,
         games_list,
         history,
+        history_index,
     } = view;
     let taken = run.borrow_mut().take();
     let Some(mut current) = taken else {
@@ -1697,6 +1792,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
     let results = results.clone();
     let games_list = games_list.clone();
     let history = history.clone();
+    let history_index = history_index.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         loop {
             match receiver.try_recv() {
@@ -1765,6 +1861,9 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
                         let mut history = history.borrow_mut();
                         let _ = history.record(entry);
                         let _ = history.save(&crate::application::history::default_path());
+                        if let Some(index) = history.len().checked_sub(1) {
+                            history_index.set(Some(index));
+                        }
                         rebuild_games_list(&games_list, &history);
                     }
                     *run.borrow_mut() = Some(current);
@@ -1937,6 +2036,33 @@ fn describe_result(result: crate::application::tournament::GameResult) -> &'stat
         GameResult::BlackWin => "0-1",
         GameResult::Draw => "1/2-1/2",
     }
+}
+
+/// Saves a finished review with the game it belongs to.
+///
+/// Only stored games are updated, and only while the game on screen is still the
+/// one the entry describes; a game extended with new moves leaves the entry
+/// untouched.
+fn save_review(
+    history: &Rc<RefCell<crate::application::history::GameHistory>>,
+    session: &Session,
+    index: Option<usize>,
+    review: &crate::application::review::Review,
+) -> bool {
+    let Some(index) = index else { return false };
+    let moves: Vec<String> = session
+        .history()
+        .iter()
+        .map(|record| record.san.clone())
+        .collect();
+    let start_fen = session.start_fen();
+    let mut history = history.borrow_mut();
+    if history.attach_review(index, &moves, start_fen.as_deref(), review.clone()) {
+        return history
+            .save(&crate::application::history::default_path())
+            .is_ok();
+    }
+    false
 }
 
 /// Rebuilds the list of finished tournament games.

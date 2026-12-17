@@ -9,7 +9,14 @@ use std::path::{Path, PathBuf};
 use crate::{
     Error,
     adapters::pgn::{Game, parse_pgn, write_pgn},
+    application::review::Review,
 };
+
+/// The PGN tag that carries a game's review.
+///
+/// The value is written by [`Review::to_pgn_tag`]. It is safe inside a tag:
+/// only letters, digits, commas, dashes and pipes.
+const REVIEW_TAG: &str = "X-Review";
 
 /// One finished game in the history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +32,10 @@ pub struct HistoryEntry {
     pub moves: Vec<String>,
     /// The starting position, when it was not the standard one.
     pub start_fen: Option<String>,
+    /// The engine's verdict on the game, when it has been reviewed.
+    ///
+    /// Stored with the game so reopening it does not need another engine run.
+    pub review: Option<Review>,
 }
 
 impl HistoryEntry {
@@ -51,6 +62,9 @@ impl HistoryEntry {
             tags.push(("SetUp".to_owned(), "1".to_owned()));
             tags.push(("FEN".to_owned(), fen.clone()));
         }
+        if let Some(review) = &self.review {
+            tags.push((REVIEW_TAG.to_owned(), review.to_pgn_tag()));
+        }
         Game {
             tags,
             moves: self.moves.clone(),
@@ -60,6 +74,14 @@ impl HistoryEntry {
 
     /// Builds an entry from a PGN game.
     pub fn from_game(game: &Game) -> Self {
+        let start_fen = game.tag("FEN").map(str::to_owned);
+        // A review is only useful when it belongs to the moves being loaded.
+        let review = game.tag(REVIEW_TAG).and_then(|tag| {
+            let line =
+                crate::application::reviewer::line_from_san(start_fen.as_deref(), &game.moves)
+                    .ok()?;
+            Review::from_pgn_tag(tag, &line.moves)
+        });
         Self {
             source: game.tag("Event").unwrap_or("game").to_owned(),
             white: game.tag("White").unwrap_or("?").to_owned(),
@@ -70,7 +92,8 @@ impl HistoryEntry {
                 .or_else(|| game.tag("Result").map(str::to_owned))
                 .unwrap_or_else(|| "*".to_owned()),
             moves: game.moves.clone(),
-            start_fen: game.tag("FEN").map(str::to_owned),
+            start_fen,
+            review,
         }
     }
 }
@@ -107,15 +130,39 @@ impl GameHistory {
         self.entries.iter().rev()
     }
 
+    /// The storage index of the entry at a row of the newest-first list.
+    pub fn index_newest_first(&self, row: usize) -> Option<usize> {
+        self.entries.len().checked_sub(row + 1)
+    }
+
     /// The entry shown at a row of the newest-first list.
     ///
     /// The list shows the newest game at the top, so its row index runs against
     /// the storage order. This keeps the two in step.
     pub fn get_newest_first(&self, row: usize) -> Option<&HistoryEntry> {
-        self.entries
-            .len()
-            .checked_sub(row + 1)
+        self.index_newest_first(row)
             .and_then(|index| self.entries.get(index))
+    }
+
+    /// Stores a review on the entry at `index`.
+    ///
+    /// The review is accepted only when the stored game is still the game that
+    /// was reviewed: same moves and same start position.
+    pub fn attach_review(
+        &mut self,
+        index: usize,
+        moves: &[String],
+        start_fen: Option<&str>,
+        review: Review,
+    ) -> bool {
+        let Some(entry) = self.entries.get_mut(index) else {
+            return false;
+        };
+        if entry.moves.as_slice() != moves || entry.start_fen.as_deref() != start_fen {
+            return false;
+        }
+        entry.review = Some(review);
+        true
     }
 
     /// Records a finished game.
