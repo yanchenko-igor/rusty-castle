@@ -119,3 +119,23 @@ fn fn02_clear_empties_the_history() {
     history.clear();
     assert!(history.is_empty());
 }
+
+#[test]
+fn fn02_newest_first_rows_match_the_game_they_show() {
+    let mut history = GameHistory::new();
+    history
+        .record(entry("Short", "B", &["e4"; 6]))
+        .expect("record short");
+    history
+        .record(entry("Long", "B", &["e4"; 98]))
+        .expect("record long");
+
+    // The analyze panel lists the newest game at the top, and the row must map
+    // back to that same game rather than to the oldest one.
+    assert_eq!(history.newest_first().next().expect("newest").white, "Long");
+    assert_eq!(history.get_newest_first(0).expect("row 0").moves.len(), 98);
+    assert_eq!(history.get_newest_first(1).expect("row 1").moves.len(), 6);
+    assert!(history.get_newest_first(2).is_none());
+    // Storage order is untouched.
+    assert_eq!(history.get(0).expect("oldest").white, "Short");
+}

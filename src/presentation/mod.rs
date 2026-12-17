@@ -667,9 +667,8 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                 return;
             }
             let Some(row) = row else { return };
-            let index = row.index() as usize;
             let history = app.history.borrow();
-            let Some(entry) = history.get(index) else {
+            let Some(entry) = history.get_newest_first(row.index() as usize) else {
                 return;
             };
             // Replay the chosen game into the session for review.
@@ -1948,7 +1947,7 @@ fn rebuild_games_list(list: &ListBox, history: &crate::application::history::Gam
         list.remove(&child);
     }
     // Newest first: the game just played is the one most likely wanted.
-    for entry in history.entries().iter().rev() {
+    for entry in history.newest_first() {
         let row = gtk::Label::new(Some(&entry.label()));
         row.set_xalign(0.0);
         list.append(&row);

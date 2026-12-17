@@ -102,6 +102,22 @@ impl GameHistory {
         self.entries.get(index)
     }
 
+    /// The entries in the order the analyze panel lists them: newest first.
+    pub fn newest_first(&self) -> impl DoubleEndedIterator<Item = &HistoryEntry> {
+        self.entries.iter().rev()
+    }
+
+    /// The entry shown at a row of the newest-first list.
+    ///
+    /// The list shows the newest game at the top, so its row index runs against
+    /// the storage order. This keeps the two in step.
+    pub fn get_newest_first(&self, row: usize) -> Option<&HistoryEntry> {
+        self.entries
+            .len()
+            .checked_sub(row + 1)
+            .and_then(|index| self.entries.get(index))
+    }
+
     /// Records a finished game.
     ///
     /// A game with no moves is not recorded: there is nothing to review.
