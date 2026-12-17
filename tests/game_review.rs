@@ -178,3 +178,42 @@ fn an_illegal_recorded_move_is_rejected() {
     let error = line_from_san(None, &["e4".to_owned(), "e4".to_owned()]).expect_err("illegal");
     assert!(format!("{error}").contains("e4"));
 }
+
+#[test]
+fn destination_square_comes_from_the_uci_move() {
+    use rs_board::application::review::destination_index;
+    // e4 is the fourth file, fourth rank: index 36 in board order (a8 = 0).
+    assert_eq!(destination_index("e2e4"), Some(36));
+    // A promotion still only needs the destination square.
+    assert_eq!(destination_index("e7e8q"), Some(4));
+    assert_eq!(destination_index("a1h8"), Some(7));
+    assert_eq!(destination_index(""), None);
+    assert_eq!(destination_index("e2"), None);
+    assert_eq!(destination_index("z9z9"), None);
+}
+
+#[test]
+fn grades_have_distinct_colours() {
+    use rs_board::application::review::MoveQuality;
+    // Good moves read green, problem moves read warm: the badge must say the
+    // same thing as the mark.
+    for good in [
+        MoveQuality::Best,
+        MoveQuality::Excellent,
+        MoveQuality::Good,
+        MoveQuality::Forced,
+    ] {
+        let (r, _g, b) = good.color();
+        assert!(r < 0.75 || b < 0.75, "{good:?} should not be red");
+    }
+    for bad in [
+        MoveQuality::Inaccuracy,
+        MoveQuality::Mistake,
+        MoveQuality::Blunder,
+    ] {
+        let (r, g, b) = bad.color();
+        assert!(r > g && r > b, "{bad:?} should read warm");
+    }
+    let (r, g, b) = MoveQuality::Blunder.color();
+    assert!(r > 0.8 && g < 0.4 && b < 0.4, "a blunder is red");
+}

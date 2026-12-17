@@ -776,6 +776,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             let button = button.clone();
             let updating = app.updating.clone();
             let session = app.session.clone();
+            let board = app.board.clone();
             gtk::glib::timeout_add_local(
                 std::time::Duration::from_millis(60),
                 move || loop {
@@ -811,6 +812,8 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                             updating.set(true);
                             rebuild_move_list(&moves, &history, inspected, &review);
                             updating.set(false);
+                            // The board draws the grade of the inspected move.
+                            board.queue_draw();
                             return gtk::glib::ControlFlow::Break;
                         }
                         Ok(crate::application::reviewer::Progress::Failed(message)) => {
@@ -1237,9 +1240,20 @@ fn wire_board(app: &Rc<App>) {
     {
         let session = app.session.clone();
         let selected = app.selected.clone();
+        let review = app.review.clone();
         app.board.set_draw_func(move |_, cr, width, height| {
             let selected = *selected.borrow();
-            board::draw_board(cr, width, height, &session.borrow(), selected);
+            let review = review.borrow().clone();
+            let session = session.borrow();
+            // The inspected ply is the move just played; its destination square
+            // carries the grade badge.
+            let badge = session.inspected_index().and_then(|ply| {
+                let quality = review.quality(ply)?;
+                let uci = session.history().get(ply.checked_sub(1)?)?.uci.clone();
+                let index = crate::application::review::destination_index(&uci)?;
+                Some((index, quality))
+            });
+            board::draw_board(cr, width, height, &session, selected, badge);
         });
     }
 

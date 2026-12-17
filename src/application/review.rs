@@ -56,6 +56,21 @@ impl MoveQuality {
         }
     }
 
+    /// The colour of the badge drawn on the board, as chess.com does.
+    ///
+    /// Returns red, green and blue in the 0..=1 range Cairo expects.
+    pub fn color(self) -> (f64, f64, f64) {
+        match self {
+            Self::Best => (0.35, 0.70, 0.42),
+            Self::Excellent => (0.31, 0.65, 0.53),
+            Self::Good => (0.58, 0.65, 0.43),
+            Self::Forced => (0.55, 0.58, 0.62),
+            Self::Inaccuracy => (0.95, 0.76, 0.29),
+            Self::Mistake => (0.91, 0.58, 0.24),
+            Self::Blunder => (0.84, 0.33, 0.29),
+        }
+    }
+
     /// Whether the grade warns the player about a move.
     pub fn is_problem(self) -> bool {
         matches!(self, Self::Inaccuracy | Self::Mistake | Self::Blunder)
@@ -99,6 +114,23 @@ const INACCURACY_LIMIT: i32 = 50;
 const MISTAKE_LIMIT: i32 = 100;
 /// Centipawn loss that makes a move a blunder.
 const BLUNDER_LIMIT: i32 = 300;
+
+/// The destination square of a UCI move, as a board index (0 = a8, 63 = h1).
+///
+/// A promotion is written `e7e8q`; only the destination square matters for
+/// placing a badge.
+pub fn destination_index(uci: &str) -> Option<usize> {
+    let bytes = uci.as_bytes();
+    if bytes.len() < 4 {
+        return None;
+    }
+    let file = bytes[2].checked_sub(b'a')?;
+    let rank = bytes[3].checked_sub(b'1')?;
+    if file > 7 || rank > 7 {
+        return None;
+    }
+    Some((7 - rank) as usize * 8 + file as usize)
+}
 
 impl Review {
     pub fn new() -> Self {

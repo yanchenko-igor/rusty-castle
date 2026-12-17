@@ -16,7 +16,7 @@ fn renders_starting_position_to_png() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // Exercise the real drawing path, including coordinates.
-    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, None);
+    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, None, None);
 
     surface.flush();
     let path = std::env::temp_dir().join("rs-board-start.png");
@@ -37,10 +37,44 @@ fn renders_selected_square_with_highlights() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // e2 is index 52 in board order.
-    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, Some(52));
+    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, Some(52), None);
 
     surface.flush();
     let path = std::env::temp_dir().join("rs-board-selected.png");
+    let mut file = std::fs::File::create(&path).expect("create png");
+    surface.write_to_png(&mut file).expect("write png");
+    println!("wrote {}", path.display());
+}
+
+#[test]
+fn renders_a_review_badge_on_the_destination_square() {
+    use rs_board::application::review::{MoveQuality, destination_index};
+
+    let mut session = Session::default();
+    session.play_san_move("e4").expect("e4");
+    session.play_san_move("e5").expect("e5");
+    session.play_san_move("Nf3").expect("Nf3");
+    // Ply 2 is e5, a ply before the live end so it stays inspected.
+    session.inspect_ply(2).expect("inspect");
+    assert_eq!(session.inspected_index(), Some(2));
+
+    let surface =
+        gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 480, 480).expect("surface");
+    let cr = gtk4::cairo::Context::new(&surface).expect("context");
+
+    // The second move's badge sits on e5.
+    let index = destination_index("e7e5").expect("destination");
+    rs_board::presentation::board::draw_board(
+        &cr,
+        480,
+        480,
+        &session,
+        None,
+        Some((index, MoveQuality::Blunder)),
+    );
+
+    surface.flush();
+    let path = std::env::temp_dir().join("rs-board-badge.png");
     let mut file = std::fs::File::create(&path).expect("create png");
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());

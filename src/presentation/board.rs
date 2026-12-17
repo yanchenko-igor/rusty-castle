@@ -1,16 +1,21 @@
 //! Board rendering: squares, pieces, highlights, and coordinates.
 
 use crate::application::Session;
+use crate::application::review::MoveQuality;
 
 use super::pieces;
 
 /// Draws the board for the session's current position.
+///
+/// `badge` is the grade of the move that led to the position being shown, as a
+/// board index of the destination square and the grade to draw there.
 pub fn draw_board(
     cr: &gtk4::cairo::Context,
     width: i32,
     height: i32,
     session: &Session,
     selected: Option<usize>,
+    badge: Option<(usize, MoveQuality)>,
 ) {
     let size = width.min(height) as f64;
     let cell = size / 8.0;
@@ -74,7 +79,53 @@ pub fn draw_board(
         );
     }
 
+    // The grade of the move just played sits in the corner of its destination
+    // square, the way review tools mark a move on the board.
+    if let Some((index, quality)) = badge {
+        draw_badge(cr, index % 8, index / 8, cell, quality);
+    }
+
     draw_coordinates(cr, cell);
+}
+
+/// Draws a round grade badge in the top-right corner of a square.
+fn draw_badge(cr: &gtk4::cairo::Context, file: usize, rank: usize, cell: f64, quality: MoveQuality) {
+    let radius = cell * 0.17;
+    let cx = file as f64 * cell + cell - radius - cell * 0.02;
+    let cy = rank as f64 * cell + radius + cell * 0.02;
+
+    // A soft shadow keeps the badge readable over both light and dark squares.
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.35);
+    cr.arc(cx, cy + 1.0, radius, 0.0, std::f64::consts::TAU);
+    let _ = cr.fill();
+
+    let (r, g, b) = quality.color();
+    cr.set_source_rgb(r, g, b);
+    cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
+    let _ = cr.fill();
+
+    // The mark itself, centred in the badge. "??" is wider than the others, so
+    // the font size shrinks to fit.
+    let symbol = quality.symbol();
+    let size = if symbol.len() > 1 {
+        cell * 0.18
+    } else {
+        cell * 0.24
+    };
+    cr.set_font_size(size);
+    cr.select_font_face(
+        "Sans",
+        gtk4::cairo::FontSlant::Normal,
+        gtk4::cairo::FontWeight::Bold,
+    );
+    if let Ok(extents) = cr.text_extents(symbol) {
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        cr.move_to(
+            cx - extents.width() / 2.0 - extents.x_bearing(),
+            cy - extents.height() / 2.0 - extents.y_bearing(),
+        );
+        let _ = cr.show_text(symbol);
+    }
 }
 
 /// Draws file letters along the top and rank numbers along the left edge.
