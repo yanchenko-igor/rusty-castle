@@ -7,6 +7,7 @@ pub mod collection;
 pub mod engine_change;
 pub mod engine_options;
 pub mod engine_session;
+pub mod history;
 pub mod tournament;
 pub mod tournament_run;
 pub mod tournament_runner;
@@ -434,6 +435,31 @@ impl Session {
     /// The ply the active variation branches from.
     pub fn variation_base(&self) -> Option<usize> {
         self.variation.as_ref().map(|variation| variation.base)
+    }
+
+    /// Describes the current game as a history entry.
+    ///
+    /// Returns `None` when nothing has been played.
+    pub fn to_history_entry(
+        &self,
+        source: &str,
+    ) -> Option<crate::application::history::HistoryEntry> {
+        if self.history.is_empty() {
+            return None;
+        }
+        let result = self.outcome().unwrap_or_else(|| "*".to_owned());
+        Some(crate::application::history::HistoryEntry {
+            source: source.to_owned(),
+            white: "White".to_owned(),
+            black: "Black".to_owned(),
+            result,
+            moves: self
+                .history
+                .iter()
+                .map(|record| record.san.clone())
+                .collect(),
+            start_fen: (self.start.fen() != Position::default().fen()).then(|| self.start.fen()),
+        })
     }
 
     /// Replaces the session with an imported game.

@@ -259,6 +259,25 @@ impl TournamentRun {
         self.progress.completed()
     }
 
+    /// Describes a completed game as a history entry.
+    pub fn history_entry(
+        &self,
+        game: &crate::application::tournament::CompletedGame,
+    ) -> crate::application::history::HistoryEntry {
+        crate::application::history::HistoryEntry {
+            source: format!("Tournament: {}", self.tournament.name),
+            white: game.pairing.white.clone(),
+            black: game.pairing.black.clone(),
+            result: match game.result {
+                GameResult::WhiteWin => "1-0".to_owned(),
+                GameResult::BlackWin => "0-1".to_owned(),
+                GameResult::Draw => "1/2-1/2".to_owned(),
+            },
+            moves: game.moves.clone(),
+            start_fen: None,
+        }
+    }
+
     /// The standings, best first.
     pub fn standings(&self) -> Vec<crate::application::tournament::Standing> {
         self.progress.standings(&self.tournament.participants)

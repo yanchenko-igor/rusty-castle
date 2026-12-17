@@ -64,8 +64,10 @@ struct App {
     run_button: gtk::Button,
     /// Standings and finished games, shown after each game.
     results: gtk::Label,
-    /// The list of finished tournament games, clickable for review.
+    /// The list of finished games, clickable for review.
     games_list: gtk::ListBox,
+    /// Every game played, local or tournament.
+    history: Rc<RefCell<crate::application::history::GameHistory>>,
     window: ApplicationWindow,
 }
 
@@ -116,6 +118,7 @@ impl App {
                             run_button: &self.run_button,
                             results: &self.results,
                             games_list: &self.games_list,
+                            history: &self.history,
                         },
                     );
                 }
@@ -140,10 +143,33 @@ impl App {
             Ok(()) => {
                 self.entry.set_text("");
                 self.refresh();
+                self.record_if_finished();
                 self.ask_engine();
             }
             Err(error) => self.status.set_text(&format!("{error}")),
         }
+    }
+
+    /// Records the local game in the history once it has ended.
+    fn record_if_finished(&self) {
+        let entry = {
+            let session = self.session.borrow();
+            if !session.is_game_over() {
+                return;
+            }
+            session.to_history_entry("Local game")
+        };
+        let Some(entry) = entry else {
+            return;
+        };
+        let mut history = self.history.borrow_mut();
+        // Avoid recording the same game twice.
+        if history.entries().last() == Some(&entry) {
+            return;
+        }
+        let _ = history.record(entry);
+        let _ = history.save(&crate::application::history::default_path());
+        rebuild_games_list(&self.games_list, &history);
     }
 
     /// Asks the configured engine for a reply to the current position.
@@ -252,6 +278,12 @@ fn build_ui(app: &Application) {
         run_button: run_button.clone(),
         results: results.clone(),
         games_list: games_list.clone(),
+        history: Rc::new(RefCell::new(
+            crate::application::history::GameHistory::load(
+                &crate::application::history::default_path(),
+            )
+            .unwrap_or_default(),
+        )),
         window: window.clone(),
     });
 
@@ -312,6 +344,10 @@ fn build_ui(app: &Application) {
     wire_move_list(&app_state);
 
     app_state.refresh();
+    {
+        let history = app_state.history.borrow();
+        rebuild_games_list(&app_state.games_list, &history);
+    }
     app_state.window.present();
 }
 
@@ -563,15 +599,15 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     title.add_css_class("title-2");
     panel.append(&title);
 
-    // Every finished tournament game, listed so one can be chosen.
-    let games_label = gtk::Label::new(Some("Tournament games"));
+    // Every game played, listed so one can be chosen for review.
+    let games_label = gtk::Label::new(Some("Game history"));
     games_label.set_xalign(0.0);
     games_label.add_css_class("dim-label");
     panel.append(&games_label);
 
     let games_scroll = ScrolledWindow::builder()
         .child(&app.games_list)
-        .min_content_height(120)
+        .min_content_height(140)
         .build();
     panel.append(&games_scroll);
 
@@ -585,30 +621,26 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             }
             let Some(row) = row else { return };
             let index = row.index() as usize;
-            let slot = app.run.borrow();
-            let Some(run) = slot.as_ref() else {
-                return;
-            };
-            let games = run.completed_games();
-            let Some(game) = games.get(index) else {
+            let history = app.history.borrow();
+            let Some(entry) = history.get(index) else {
                 return;
             };
             // Replay the chosen game into the session for review.
             let mut session = app.session.borrow_mut();
             session.new_game();
-            for san in &game.moves {
+            if let Some(fen) = &entry.start_fen
+                && session.import_fen(fen).is_err()
+            {
+                return;
+            }
+            for san in &entry.moves {
                 if session.play_san_move(san).is_err() {
                     break;
                 }
             }
             drop(session);
             app.refresh();
-            app.status.set_text(&format!(
-                "reviewing {} - {} ({})",
-                game.pairing.white,
-                game.pairing.black,
-                describe_result(game.result)
-            ));
+            app.status.set_text(&format!("reviewing {}", entry.label()));
         });
     }
 
@@ -1319,6 +1351,7 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
                     run_button: &run_button,
                     results: &app.results,
                     games_list: &app.games_list,
+                    history: &app.history,
                 },
             );
         });
@@ -1392,6 +1425,7 @@ struct RunView<'a> {
     run_button: &'a gtk::Button,
     results: &'a gtk::Label,
     games_list: &'a ListBox,
+    history: &'a Rc<RefCell<crate::application::history::GameHistory>>,
 }
 
 fn advance_run(run: &RunSlot, view: RunView<'_>) {
@@ -1404,6 +1438,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
         run_button,
         results,
         games_list,
+        history,
     } = view;
     let taken = run.borrow_mut().take();
     let Some(mut current) = taken else {
@@ -1455,6 +1490,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
     let run_button = run_button.clone();
     let results = results.clone();
     let games_list = games_list.clone();
+    let history = history.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         loop {
             match receiver.try_recv() {
@@ -1516,7 +1552,14 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
                     // Show the standings and every finished game, so the
                     // results are visible after the tournament ends.
                     results.set_text(&format_results(&current));
-                    rebuild_games_list(&games_list, &current);
+                    // Record the finished game in the shared history.
+                    if let Some(game) = current.completed_games().last() {
+                        let entry = current.history_entry(game);
+                        let mut history = history.borrow_mut();
+                        let _ = history.record(entry);
+                        let _ = history.save(&crate::application::history::default_path());
+                        rebuild_games_list(&games_list, &history);
+                    }
                     *run.borrow_mut() = Some(current);
                     return gtk::glib::ControlFlow::Break;
                 }
@@ -1692,19 +1735,13 @@ fn describe_result(result: crate::application::tournament::GameResult) -> &'stat
 /// Rebuilds the list of finished tournament games.
 ///
 /// Every completed game appears, so any of them can be chosen for review.
-fn rebuild_games_list(list: &ListBox, run: &crate::application::tournament_run::TournamentRun) {
+fn rebuild_games_list(list: &ListBox, history: &crate::application::history::GameHistory) {
     while let Some(child) = list.first_child() {
         list.remove(&child);
     }
-    for game in run.completed_games() {
-        let label = format!(
-            "{} - {}: {} ({} moves)",
-            game.pairing.white,
-            game.pairing.black,
-            describe_result(game.result),
-            game.moves.len()
-        );
-        let row = gtk::Label::new(Some(&label));
+    // Newest first: the game just played is the one most likely wanted.
+    for entry in history.entries().iter().rev() {
+        let row = gtk::Label::new(Some(&entry.label()));
         row.set_xalign(0.0);
         list.append(&row);
     }
