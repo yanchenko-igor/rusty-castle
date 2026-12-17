@@ -8,6 +8,8 @@ pub mod engine_change;
 pub mod engine_options;
 pub mod engine_session;
 pub mod history;
+pub mod review;
+pub mod reviewer;
 pub mod tournament;
 pub mod tournament_run;
 pub mod tournament_runner;
@@ -46,6 +48,15 @@ impl Session {
 
     pub fn inspected_index(&self) -> Option<usize> {
         self.inspected
+    }
+
+    /// The starting position's FEN, when the game did not start from the
+    /// standard position.
+    ///
+    /// Reviewing a recorded game needs this to replay it exactly.
+    pub fn start_fen(&self) -> Option<String> {
+        let standard = Position::default();
+        (self.start != standard).then(|| self.start.fen())
     }
 
     pub fn play_coordinate_move(&mut self, text: &str) -> Result<(), Error> {

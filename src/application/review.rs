@@ -1,0 +1,273 @@
+//! Game review: the engine's verdict on every move of a game.
+//!
+//! Analysing one position answers "what is best here". Review answers the
+//! question a player actually asks: "how good was the move I played". Each ply
+//! is evaluated from the side that made the move, and the move is graded by how
+//! much it gave away compared with the engine's own suggestion.
+//!
+//! The grades follow the categories players know from chess.com, so a reviewed
+//! game reads the same way as a game analysed on that site.
+
+use crate::application::analysis::Score;
+
+/// How good a move was, using the familiar review categories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveQuality {
+    /// The only move that keeps the position.
+    Forced,
+    /// The engine's first choice.
+    Best,
+    /// A very strong alternative, nearly as good as the best move.
+    Excellent,
+    /// Sound, but gives away a little.
+    Good,
+    /// A dubious move that gives away a noticeable amount.
+    Inaccuracy,
+    /// A clear error that changes the assessment.
+    Mistake,
+    /// A losing error.
+    Blunder,
+}
+
+impl MoveQuality {
+    /// The short mark shown next to a move.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Best => "★",
+            Self::Excellent => "!",
+            Self::Good => "✓",
+            Self::Forced => "→",
+            Self::Inaccuracy => "?!",
+            Self::Mistake => "?",
+            Self::Blunder => "??",
+        }
+    }
+
+    /// The category name, for tooltips and summaries.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Best => "best",
+            Self::Excellent => "excellent",
+            Self::Good => "good",
+            Self::Forced => "forced",
+            Self::Inaccuracy => "inaccuracy",
+            Self::Mistake => "mistake",
+            Self::Blunder => "blunder",
+        }
+    }
+
+    /// Whether the grade warns the player about a move.
+    pub fn is_problem(self) -> bool {
+        matches!(self, Self::Inaccuracy | Self::Mistake | Self::Blunder)
+    }
+}
+
+/// The verdict on one ply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    /// The ply, counting from 1 for the first move.
+    pub ply: usize,
+    /// The move as played, in UCI.
+    pub played: String,
+    /// The engine's preference in the position before the move, in UCI.
+    pub best: Option<String>,
+    /// Centipawns for the mover before the move.
+    pub before: i32,
+    /// Centipawns for the mover after the move, when it was measured.
+    pub after: Option<i32>,
+    /// The grade.
+    pub quality: MoveQuality,
+    /// Centipawns given away.
+    pub loss: i32,
+}
+
+/// A reviewed game: one verdict per ply, keyed by ply.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Review {
+    verdicts: Vec<Verdict>,
+    /// Scores per position, 0 being the start position.
+    scores: Vec<Option<Score>>,
+    /// The engine's preferred move per position, 0 being the start position.
+    bests: Vec<Option<String>>,
+}
+
+/// Centipawn loss within which a different move counts as equally best.
+const EQUAL_LIMIT: i32 = 20;
+/// Centipawn loss that makes a move an inaccuracy.
+const INACCURACY_LIMIT: i32 = 50;
+/// Centipawn loss that makes a move a mistake.
+const MISTAKE_LIMIT: i32 = 100;
+/// Centipawn loss that makes a move a blunder.
+const BLUNDER_LIMIT: i32 = 300;
+
+impl Review {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Builds a review from per-position scores, doing the grading.
+    ///
+    /// `moves` are `(san, uci)` in playing order; `scores` and `bests` are
+    /// indexed like the positions they describe, so `scores[i]` evaluates the
+    /// position before move `i` and `scores[i + 1]` the one after it.
+    pub fn from_scores(
+        moves: &[(String, String)],
+        scores: &[Option<Score>],
+        bests: &[Option<String>],
+    ) -> Self {
+        let mut review = Self {
+            verdicts: Vec::new(),
+            scores: scores.to_vec(),
+            bests: bests.to_vec(),
+        };
+        for (index, (_, uci)) in moves.iter().enumerate() {
+            let ply = index + 1;
+            let Some(before) = scores.get(index).copied().flatten() else {
+                continue;
+            };
+            let best_before = bests.get(index).cloned().flatten();
+            // The score after the move is seen from the other side, so the
+            // mover's own result is the negated value.
+            let after = scores
+                .get(index + 1)
+                .copied()
+                .flatten()
+                .map(|score| -score.centipawns());
+            let (quality, loss) = judge(uci, best_before.as_deref(), before, after);
+            review.verdicts.push(Verdict {
+                ply,
+                played: uci.clone(),
+                best: best_before,
+                before: before.centipawns(),
+                after,
+                quality,
+                loss,
+            });
+        }
+        review
+    }
+
+    pub fn verdicts(&self) -> &[Verdict] {
+        &self.verdicts
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.verdicts.is_empty()
+    }
+
+    pub fn reset(&mut self) {
+        self.verdicts.clear();
+        self.scores.clear();
+        self.bests.clear();
+    }
+
+    /// The verdict for a ply (1 is the first move).
+    pub fn get(&self, ply: usize) -> Option<&Verdict> {
+        self.verdicts.iter().find(|verdict| verdict.ply == ply)
+    }
+
+    /// The grade of a ply, for an indicator next to a move.
+    pub fn quality(&self, ply: usize) -> Option<MoveQuality> {
+        self.get(ply).map(|verdict| verdict.quality)
+    }
+
+    /// The score after a ply, in centipawns for white.
+    ///
+    /// Ply 0 is the start position and ply `n` is after move `n`. Used to plot
+    /// the evaluation across a whole game.
+    pub fn evaluation(&self, ply: usize) -> Option<i32> {
+        let score = self.scores.get(ply).copied().flatten()?;
+        // Scores are for the side to move; white is to move on even plies.
+        Some(if ply % 2 == 0 {
+            score.centipawns()
+        } else {
+            -score.centipawns()
+        })
+    }
+
+    /// Every evaluation, ply by ply, for the graph.
+    pub fn evaluations(&self) -> Vec<Option<i32>> {
+        (0..self.scores.len()).map(|ply| self.evaluation(ply)).collect()
+    }
+
+    /// A one-line summary of the whole game.
+    pub fn summary(&self) -> Option<String> {
+        if self.verdicts.is_empty() {
+            return None;
+        }
+        let mut best = 0;
+        let mut excellent = 0;
+        let mut good = 0;
+        let mut forced = 0;
+        let mut inaccuracy = 0;
+        let mut mistake = 0;
+        let mut blunder = 0;
+        for verdict in &self.verdicts {
+            match verdict.quality {
+                MoveQuality::Best => best += 1,
+                MoveQuality::Excellent => excellent += 1,
+                MoveQuality::Good => good += 1,
+                MoveQuality::Forced => forced += 1,
+                MoveQuality::Inaccuracy => inaccuracy += 1,
+                MoveQuality::Mistake => mistake += 1,
+                MoveQuality::Blunder => blunder += 1,
+            }
+        }
+        Some(format!(
+            "best {best} · excellent {excellent} · good {good} · forced {forced} · \
+             inaccuracy {inaccuracy} · mistake {mistake} · blunder {blunder}"
+        ))
+    }
+}
+
+/// Grades one move from the scores around it.
+///
+/// The scores are [`Score`]s, so a mate is known by kind rather than by the
+/// saturated centipawn value: a move that gives up a forced mate or walks into
+/// one is a blunder no matter how the numbers compare.
+fn judge(played: &str, best: Option<&str>, before: Score, after: Option<i32>) -> (MoveQuality, i32) {
+    let matches_best = best == Some(played);
+    let Some(after) = after else {
+        // The position after the move was not measured; grade only on the
+        // exact match, which is known without it.
+        return if matches_best {
+            (MoveQuality::Best, 0)
+        } else {
+            (MoveQuality::Good, 0)
+        };
+    };
+
+    // Loss is measured for the mover: how much better it looked before the
+    // move than after it. A move that improves the position loses nothing.
+    let loss = (before.centipawns() - after).max(0);
+
+    if matches_best {
+        return (MoveQuality::Best, loss);
+    }
+    if matches!(before, Score::Mate(moves) if moves > 0) && !is_mate_for_mover(after) {
+        // A forced win was on the board and the move let it go.
+        return (MoveQuality::Blunder, loss);
+    }
+    if after <= -30_000 {
+        // The mover is now being mated.
+        return (MoveQuality::Blunder, loss);
+    }
+    if loss <= EQUAL_LIMIT {
+        return (MoveQuality::Excellent, loss);
+    }
+    if loss < INACCURACY_LIMIT {
+        return (MoveQuality::Good, loss);
+    }
+    if loss < MISTAKE_LIMIT {
+        return (MoveQuality::Inaccuracy, loss);
+    }
+    if loss < BLUNDER_LIMIT {
+        return (MoveQuality::Mistake, loss);
+    }
+    (MoveQuality::Blunder, loss)
+}
+
+/// Whether the mover still has a forced mate after the move.
+fn is_mate_for_mover(after: i32) -> bool {
+    after >= 25_000
+}

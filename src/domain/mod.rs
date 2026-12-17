@@ -184,6 +184,17 @@ impl Position {
         Some(shakmaty::san::SanPlus::from_move(chess, mv).to_string())
     }
 
+    /// UCI text for a SAN move, when it is legal here.
+    ///
+    /// This is the inverse of [`Position::san_for`], so recorded SAN games can
+    /// be replayed and compared against engine output, which is always UCI.
+    pub fn uci_for(&self, text: &str) -> Option<String> {
+        let chess = self.playable().ok()?;
+        let san: San = text.parse().ok()?;
+        let mv = san.to_move(&chess).ok()?;
+        Some(shakmaty::uci::UciMove::from_move(mv, CastlingMode::Standard).to_string())
+    }
+
     /// Piece placement as 64 entries, rank 8 first, file a first.
     ///
     /// Index 0 is a8, index 63 is h1 — the order the board is drawn in.
