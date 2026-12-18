@@ -129,7 +129,31 @@ fn evaluation_is_reported_from_white() {
 }
 
 #[test]
-fn summary_counts_every_category() {
+fn side_statistics_split_moves_by_colour() {
+    let moves = vec![
+        ("e4".to_owned(), "e2e4".to_owned()),
+        ("e5".to_owned(), "e7e5".to_owned()),
+    ];
+    let scores = [score(0), score(0), score(600)];
+    let bests = [Some("e2e4".to_owned()), Some("g1f3".to_owned()), None];
+    let review = Review::from_scores(&moves, &scores, &bests);
+
+    let (white, black) = review.sides(true);
+    assert_eq!(white.best, 1);
+    assert_eq!(white.total(), 1);
+    assert_eq!(black.blunder, 1);
+    assert_eq!(black.total(), 1);
+
+    // A game starting with Black to move swaps the attribution.
+    let (white, black) = review.sides(false);
+    assert_eq!(white.blunder, 1);
+    assert_eq!(black.best, 1);
+}
+
+#[test]
+fn side_statistics_add_up_to_every_move() {
+    use rs_board::application::review::CATEGORIES;
+
     let moves = line();
     let scores = [score(20), score(-20), score(25), score(-25), score(30)];
     let bests = [
@@ -140,9 +164,14 @@ fn summary_counts_every_category() {
         None,
     ];
     let review = Review::from_scores(&moves, &scores, &bests);
-    let summary = review.summary().expect("summary");
-    assert!(summary.contains("best 2"), "{summary}");
-    assert!(summary.contains("blunder"), "{summary}");
+    let (white, black) = review.sides(true);
+    assert_eq!(white.total(), 2);
+    assert_eq!(black.total(), 2);
+    let counted: usize = CATEGORIES
+        .iter()
+        .map(|quality| white.count(*quality) + black.count(*quality))
+        .sum();
+    assert_eq!(counted, 4);
 }
 
 #[test]
@@ -342,7 +371,7 @@ fn a_review_round_trips_through_its_pgn_tag() {
     let restored = Review::from_pgn_tag(&tag, &moves).expect("decode");
     assert_eq!(restored, review);
     assert_eq!(restored.evaluations(), review.evaluations());
-    assert_eq!(restored.summary(), review.summary());
+    assert_eq!(restored.sides(true), review.sides(true));
 }
 
 #[test]

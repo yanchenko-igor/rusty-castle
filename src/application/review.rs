@@ -57,6 +57,19 @@ impl MoveQuality {
         }
     }
 
+    /// The category name with a leading capital, for tables.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Best => "Best",
+            Self::Excellent => "Excellent",
+            Self::Good => "Good",
+            Self::Forced => "Forced",
+            Self::Inaccuracy => "Inaccuracy",
+            Self::Mistake => "Mistake",
+            Self::Blunder => "Blunder",
+        }
+    }
+
     /// The colour of the badge drawn on the board, as chess.com does.
     ///
     /// Returns red, green and blue in the 0..=1 range Cairo expects.
@@ -75,6 +88,67 @@ impl MoveQuality {
     /// Whether the grade warns the player about a move.
     pub fn is_problem(self) -> bool {
         matches!(self, Self::Inaccuracy | Self::Mistake | Self::Blunder)
+    }
+}
+
+/// The review categories in table order.
+pub const CATEGORIES: [MoveQuality; 7] = [
+    MoveQuality::Best,
+    MoveQuality::Excellent,
+    MoveQuality::Good,
+    MoveQuality::Forced,
+    MoveQuality::Inaccuracy,
+    MoveQuality::Mistake,
+    MoveQuality::Blunder,
+];
+
+/// How many moves of each grade one side played.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SideSummary {
+    pub best: usize,
+    pub excellent: usize,
+    pub good: usize,
+    pub forced: usize,
+    pub inaccuracy: usize,
+    pub mistake: usize,
+    pub blunder: usize,
+}
+
+impl SideSummary {
+    /// The count for one grade.
+    pub fn count(&self, quality: MoveQuality) -> usize {
+        match quality {
+            MoveQuality::Best => self.best,
+            MoveQuality::Excellent => self.excellent,
+            MoveQuality::Good => self.good,
+            MoveQuality::Forced => self.forced,
+            MoveQuality::Inaccuracy => self.inaccuracy,
+            MoveQuality::Mistake => self.mistake,
+            MoveQuality::Blunder => self.blunder,
+        }
+    }
+
+    /// The number of moves graded for this side.
+    pub fn total(&self) -> usize {
+        self.best
+            + self.excellent
+            + self.good
+            + self.forced
+            + self.inaccuracy
+            + self.mistake
+            + self.blunder
+    }
+
+    fn add(&mut self, quality: MoveQuality) {
+        match quality {
+            MoveQuality::Best => self.best += 1,
+            MoveQuality::Excellent => self.excellent += 1,
+            MoveQuality::Good => self.good += 1,
+            MoveQuality::Forced => self.forced += 1,
+            MoveQuality::Inaccuracy => self.inaccuracy += 1,
+            MoveQuality::Mistake => self.mistake += 1,
+            MoveQuality::Blunder => self.blunder += 1,
+        }
     }
 }
 
@@ -311,33 +385,22 @@ impl Review {
             .collect()
     }
 
-    /// A one-line summary of the whole game.
-    pub fn summary(&self) -> Option<String> {
-        if self.verdicts.is_empty() {
-            return None;
-        }
-        let mut best = 0;
-        let mut excellent = 0;
-        let mut good = 0;
-        let mut forced = 0;
-        let mut inaccuracy = 0;
-        let mut mistake = 0;
-        let mut blunder = 0;
+    /// Counts per side, in the order `(White, Black)`.
+    ///
+    /// `white_moves_first` says which side owns ply 1; false is needed for a
+    /// game that starts from a position with Black to move.
+    pub fn sides(&self, white_moves_first: bool) -> (SideSummary, SideSummary) {
+        let mut white = SideSummary::default();
+        let mut black = SideSummary::default();
         for verdict in &self.verdicts {
-            match verdict.quality {
-                MoveQuality::Best => best += 1,
-                MoveQuality::Excellent => excellent += 1,
-                MoveQuality::Good => good += 1,
-                MoveQuality::Forced => forced += 1,
-                MoveQuality::Inaccuracy => inaccuracy += 1,
-                MoveQuality::Mistake => mistake += 1,
-                MoveQuality::Blunder => blunder += 1,
+            let white_moved = (verdict.ply % 2 == 1) == white_moves_first;
+            if white_moved {
+                white.add(verdict.quality);
+            } else {
+                black.add(verdict.quality);
             }
         }
-        Some(format!(
-            "best {best} · excellent {excellent} · good {good} · forced {forced} · \
-             inaccuracy {inaccuracy} · mistake {mistake} · blunder {blunder}"
-        ))
+        (white, black)
     }
 }
 

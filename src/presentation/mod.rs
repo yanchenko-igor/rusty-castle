@@ -226,6 +226,121 @@ fn show_clock(label: &gtk::Label, text: &str, active: bool) {
     }
 }
 
+/// The review result: a status line and a per-side statistics table.
+#[derive(Clone)]
+struct ReviewView {
+    container: gtk::Box,
+    status: gtk::Label,
+    table: gtk::Grid,
+    white: Vec<gtk::Label>,
+    black: Vec<gtk::Label>,
+    white_total: gtk::Label,
+    black_total: gtk::Label,
+}
+
+impl ReviewView {
+    fn new() -> Self {
+        let container = gtk::Box::new(Orientation::Vertical, 6);
+        let status = gtk::Label::new(Some(""));
+        status.set_xalign(0.0);
+        status.set_wrap(true);
+        status.add_css_class("dim-label");
+        container.append(&status);
+
+        let table = gtk::Grid::builder()
+            .column_spacing(12)
+            .row_spacing(2)
+            .build();
+        table.set_halign(gtk::Align::Start);
+
+        let corner = gtk::Label::new(Some("Move"));
+        corner.set_xalign(0.0);
+        corner.add_css_class("dim-label");
+        table.attach(&corner, 0, 0, 1, 1);
+        let white_header = gtk::Label::new(Some("White"));
+        white_header.set_xalign(1.0);
+        white_header.add_css_class("dim-label");
+        table.attach(&white_header, 1, 0, 1, 1);
+        let black_header = gtk::Label::new(Some("Black"));
+        black_header.set_xalign(1.0);
+        black_header.add_css_class("dim-label");
+        table.attach(&black_header, 2, 0, 1, 1);
+
+        let mut white = Vec::new();
+        let mut black = Vec::new();
+        for (row, quality) in crate::application::review::CATEGORIES.iter().enumerate() {
+            let name = gtk::Label::new(Some(quality.title()));
+            name.set_xalign(0.0);
+            let white_count = count_label();
+            let black_count = count_label();
+            table.attach(&name, 0, row as i32 + 1, 1, 1);
+            table.attach(&white_count, 1, row as i32 + 1, 1, 1);
+            table.attach(&black_count, 2, row as i32 + 1, 1, 1);
+            white.push(white_count);
+            black.push(black_count);
+        }
+
+        let total = gtk::Label::new(Some("Total"));
+        total.set_xalign(0.0);
+        total.add_css_class("dim-label");
+        let white_total = count_label();
+        let black_total = count_label();
+        let row = crate::application::review::CATEGORIES.len() as i32 + 1;
+        table.attach(&total, 0, row, 1, 1);
+        table.attach(&white_total, 1, row, 1, 1);
+        table.attach(&black_total, 2, row, 1, 1);
+
+        table.set_visible(false);
+        container.append(&table);
+        Self {
+            container,
+            status,
+            table,
+            white,
+            black,
+            white_total,
+            black_total,
+        }
+    }
+
+    /// Clears both the status line and the table.
+    fn clear(&self) {
+        self.status.set_text("");
+        self.table.set_visible(false);
+    }
+
+    /// Shows progress or an error, hiding any stale table.
+    fn set_status(&self, text: &str) {
+        self.status.set_text(text);
+        self.table.set_visible(false);
+    }
+
+    /// Shows the per-side table for a finished review.
+    fn show(&self, review: &crate::application::review::Review, white_moves_first: bool) {
+        if review.is_empty() {
+            self.set_status("no moves to grade");
+            return;
+        }
+        let (white, black) = review.sides(white_moves_first);
+        for (index, quality) in crate::application::review::CATEGORIES.iter().enumerate() {
+            self.white[index].set_text(&white.count(*quality).to_string());
+            self.black[index].set_text(&black.count(*quality).to_string());
+        }
+        self.white_total.set_text(&white.total().to_string());
+        self.black_total.set_text(&black.total().to_string());
+        self.status.set_text("");
+        self.table.set_visible(true);
+    }
+}
+
+fn count_label() -> gtk::Label {
+    let label = gtk::Label::new(Some("0"));
+    label.set_xalign(1.0);
+    label.set_width_chars(3);
+    label.add_css_class("monospace");
+    label
+}
+
 /// Shared state the views read and write.
 struct App {
     session: Shared,
@@ -257,8 +372,8 @@ struct App {
     results: gtk::Label,
     /// The list of finished games, clickable for review.
     games_list: gtk::ListBox,
-    /// The summary of the review for the selected game.
-    review_output: gtk::Label,
+    /// The statistics table for the selected game's review.
+    review_view: ReviewView,
     /// Every game played, local or tournament.
     history: Rc<RefCell<crate::application::history::GameHistory>>,
     /// SQLite store that persists the history.
@@ -366,7 +481,7 @@ impl App {
                 if self.history_index.get().is_some() {
                     self.history_index.set(None);
                     self.review.borrow_mut().reset();
-                    self.review_output.set_text("");
+                    self.review_view.clear();
                 }
                 self.refresh();
                 self.record_if_finished();
@@ -427,7 +542,7 @@ impl App {
         let history_store = self.history_store.clone();
         let history_index = self.history_index.clone();
         let review = self.review.clone();
-        let review_output = self.review_output.clone();
+        let review_view = self.review_view.clone();
         let clock_display = self.clock_display.clone();
         let games_list = self.games_list.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
@@ -445,7 +560,7 @@ impl App {
                             if history_index.get().is_some() {
                                 history_index.set(None);
                                 review.borrow_mut().reset();
-                                review_output.set_text("");
+                                review_view.clear();
                             }
                             // The engine's move must update the move list and
                             // the game-over state, not just the board.
@@ -547,10 +662,7 @@ fn build_ui(app: &Application) {
     let games_list = gtk::ListBox::new();
     games_list.set_selection_mode(gtk::SelectionMode::Single);
 
-    let review_output = gtk::Label::new(Some(""));
-    review_output.set_xalign(0.0);
-    review_output.set_wrap(true);
-    review_output.add_css_class("dim-label");
+    let review_view = ReviewView::new();
 
     let history_path = crate::adapters::history_store::default_path();
     let (history_store, history, history_error) =
@@ -603,7 +715,7 @@ fn build_ui(app: &Application) {
         run_button: run_button.clone(),
         results: results.clone(),
         games_list: games_list.clone(),
-        review_output: review_output.clone(),
+        review_view: review_view.clone(),
         history: Rc::new(RefCell::new(history)),
         history_store: Rc::new(RefCell::new(history_store)),
         history_index: Rc::new(std::cell::Cell::new(None)),
@@ -835,7 +947,7 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
             app.session.borrow_mut().new_variant_game(profile.variant);
             app.history_index.set(None);
             app.review.borrow_mut().reset();
-            app.review_output.set_text("");
+            app.review_view.clear();
             app.refresh();
             app.status.set_text(&format!("new {} game", profile.name));
         });
@@ -964,7 +1076,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
 
     // The review summary for the selected game: restored from its saved
     // review, or filled in by a new review run.
-    let review_output = app.review_output.clone();
+    let review_view = app.review_view.clone();
 
     {
         let app = app.clone();
@@ -1007,7 +1119,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                 app.session.borrow_mut().new_game();
                 app.history_index.set(None);
                 app.review.borrow_mut().reset();
-                app.review_output.set_text("");
+                app.review_view.clear();
                 app.refresh();
                 app.status
                     .set_text(&format!("could not replay {}", entry.label()));
@@ -1018,16 +1130,21 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             // a reviewed game does not need the engine run again.
             let saved = entry.review.clone().unwrap_or_default();
             let has_review = !saved.is_empty();
-            let saved_summary = saved.summary();
+            let white_moves_first = app
+                .session
+                .borrow()
+                .position_at(0)
+                .map(|position| position.white_to_move())
+                .unwrap_or(true);
             *app.review.borrow_mut() = saved;
             app.refresh();
             if has_review {
-                app.review_output
-                    .set_text(saved_summary.as_deref().unwrap_or(""));
+                let review = app.review.borrow().clone();
+                app.review_view.show(&review, white_moves_first);
                 app.status
                     .set_text(&format!("loaded {} with its saved review", entry.label()));
             } else {
-                app.review_output.set_text("");
+                app.review_view.clear();
                 app.status.set_text(&format!("loaded {}", entry.label()));
             }
         });
@@ -1039,13 +1156,13 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     // Reviews the whole game: every move is graded after one engine sweep.
     let review_button = gtk::Button::with_label("Review game");
     panel.append(&review_button);
-    panel.append(&review_output);
+    panel.append(&review_view.container);
     {
         let app = app.clone();
         let review_slot = app.review.clone();
         let moves = app.moves.clone();
         let status = app.status.clone();
-        let review_output = review_output.clone();
+        let review_view = review_view.clone();
         review_button.connect_clicked(move |button| {
             let command = app.engine_command.borrow().clone();
             if command.trim().is_empty() {
@@ -1079,7 +1196,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                 };
 
             button.set_sensitive(false);
-            review_output.set_text("reviewing…");
+            review_view.set_status("reviewing…");
             status.set_text("reviewing the game…");
 
             let (sender, receiver) = std::sync::mpsc::channel();
@@ -1105,7 +1222,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             let review_slot = review_slot.clone();
             let moves = moves.clone();
             let status = status.clone();
-            let review_output = review_output.clone();
+            let review_view = review_view.clone();
             let button = button.clone();
             let updating = app.updating.clone();
             let session = app.session.clone();
@@ -1117,19 +1234,15 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                 match receiver.try_recv() {
                     Ok(crate::application::reviewer::Progress::Evaluated { done, total }) => {
                         if total > 0 {
-                            review_output
-                                .set_text(&format!("evaluated {done} of {total} positions"));
+                            review_view
+                                .set_status(&format!("evaluated {done} of {total} positions"));
                         }
                         gtk::glib::ControlFlow::Continue
                     }
                     Ok(crate::application::reviewer::Progress::Done(review)) => {
-                        let summary = review
-                            .summary()
-                            .unwrap_or_else(|| "no moves to grade".to_owned());
-                        review_output.set_text(&summary);
                         button.set_sensitive(true);
                         // Re-mark the move list with the new grades.
-                        let (history, inspected) = {
+                        let (history, inspected, white_moves_first) = {
                             let session = session.borrow();
                             (
                                 session
@@ -1138,10 +1251,15 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                                     .map(|record| record.san.clone())
                                     .collect::<Vec<_>>(),
                                 session.inspected_index(),
+                                session
+                                    .position_at(0)
+                                    .map(|position| position.white_to_move())
+                                    .unwrap_or(true),
                             )
                         };
                         *review_slot.borrow_mut() = *review;
                         let review = review_slot.borrow().clone();
+                        review_view.show(&review, white_moves_first);
                         updating.set(true);
                         rebuild_move_list(&moves, &history, inspected, &review);
                         updating.set(false);
@@ -1165,14 +1283,14 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                     }
                     Ok(crate::application::reviewer::Progress::Failed(message)) => {
                         button.set_sensitive(true);
-                        review_output.set_text(&format!("review failed: {message}"));
+                        review_view.set_status(&format!("review failed: {message}"));
                         status.set_text(&format!("review failed: {message}"));
                         gtk::glib::ControlFlow::Break
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         button.set_sensitive(true);
-                        review_output.set_text("review stopped");
+                        review_view.set_status("review stopped");
                         gtk::glib::ControlFlow::Break
                     }
                 }
@@ -1494,7 +1612,7 @@ fn build_move_strip(app: &Rc<App>) -> gtk::Box {
             }
             app.history_index.set(None);
             app.review.borrow_mut().reset();
-            app.review_output.set_text("");
+            app.review_view.clear();
             app.refresh();
             if was_tournament {
                 app.status.set_text("left the tournament — new game");
@@ -1513,7 +1631,7 @@ fn build_move_strip(app: &Rc<App>) -> gtk::Box {
             app.session.borrow_mut().new_game();
             app.history_index.set(None);
             app.review.borrow_mut().reset();
-            app.review_output.set_text("");
+            app.review_view.clear();
             app.refresh();
             app.status.set_text("new game");
         });
@@ -1838,7 +1956,7 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
             app.session.borrow_mut().new_game();
             app.history_index.set(None);
             app.review.borrow_mut().reset();
-            app.review_output.set_text("");
+            app.review_view.clear();
             app.refresh();
             app.status.set_text("tournament cancelled");
         });
@@ -1943,7 +2061,7 @@ fn wire_files(app: &Rc<App>, open: &gtk::Button, save: &gtk::Button) {
                             } else {
                                 app.history_index.set(None);
                                 app.review.borrow_mut().reset();
-                                app.review_output.set_text("");
+                                app.review_view.clear();
                                 app.refresh();
                                 if count > 1 {
                                     app.status.set_text(&format!(
