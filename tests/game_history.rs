@@ -2,7 +2,7 @@
 //!
 //! History covers every game played, not only tournaments.
 
-use rs_board::application::history::{GameHistory, HistoryEntry};
+use rusty_castle::application::history::{GameHistory, HistoryEntry};
 
 fn entry(white: &str, black: &str, moves: &[&str]) -> HistoryEntry {
     HistoryEntry {
@@ -82,7 +82,7 @@ fn fn02_nonstandard_start_survives_a_round_trip() {
 
 #[test]
 fn fn02_history_saves_and_loads() {
-    use rs_board::adapters::history_store::HistoryStore;
+    use rusty_castle::adapters::history_store::HistoryStore;
 
     let mut store = HistoryStore::open_in_memory().expect("store");
     let mut history = GameHistory::new();
@@ -133,8 +133,8 @@ fn fn02_newest_first_rows_match_the_game_they_show() {
 
 #[test]
 fn fn02_a_review_is_saved_with_the_game() {
-    use rs_board::application::analysis::Score;
-    use rs_board::application::review::Review;
+    use rusty_castle::application::analysis::Score;
+    use rusty_castle::application::review::Review;
 
     let moves = vec![
         ("e4".to_owned(), "e2e4".to_owned()),
@@ -161,7 +161,7 @@ fn fn02_a_review_is_saved_with_the_game() {
 
 #[test]
 fn fn02_attach_review_only_to_the_matching_game() {
-    use rs_board::application::review::Review;
+    use rusty_castle::application::review::Review;
 
     let mut history = GameHistory::new();
     history
@@ -183,9 +183,9 @@ fn fn02_attach_review_only_to_the_matching_game() {
 
 #[test]
 fn fn02_a_long_review_survives_the_pgn_round_trip() {
-    use rs_board::application::analysis::Score;
-    use rs_board::application::review::Review;
-    use rs_board::application::reviewer::line_from_san;
+    use rusty_castle::application::analysis::Score;
+    use rusty_castle::application::review::Review;
+    use rusty_castle::application::reviewer::line_from_san;
 
     // 98 plies of legal shuffling, the length of the game that exposed the
     // row-mapping bug.

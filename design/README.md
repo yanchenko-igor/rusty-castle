@@ -1,4 +1,4 @@
-# Chess Studio — entire project
+# Rusty Castle — entire project
 
 This project’s pages, files, and uploads as this browser tab had them at export.
 Anything left out is listed below.

@@ -1,7 +1,7 @@
 //! Engine upgrade versus replacement acceptance seeds (EN-05).
 
-use rs_board::application::engine_change::{Change, EngineRef, apply_change};
-use rs_board::application::tournament::{Format, GameResult, Progress, Tournament};
+use rusty_castle::application::engine_change::{Change, EngineRef, apply_change};
+use rusty_castle::application::tournament::{Format, GameResult, Progress, Tournament};
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_owned()).collect()

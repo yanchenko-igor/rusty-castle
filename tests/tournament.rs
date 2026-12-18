@@ -1,6 +1,6 @@
 //! Tournament scheduling and standings acceptance seeds (EN-05).
 
-use rs_board::application::tournament::{Format, GameResult, Pairing, Progress, Tournament};
+use rusty_castle::application::tournament::{Format, GameResult, Pairing, Progress, Tournament};
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_owned()).collect()

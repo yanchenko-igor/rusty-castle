@@ -3,11 +3,11 @@
 //! Regression: a game cut off at the move cap was recorded as a draw even when
 //! one side had a decisive material advantage.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::engine_options::OptionValues;
-use rs_board::application::tournament::{Format, GameResult, Tournament};
-use rs_board::application::tournament_run::{Outcome, TournamentRun};
-use rs_board::application::tournament_runner::GameSettings;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::engine_options::OptionValues;
+use rusty_castle::application::tournament::{Format, GameResult, Tournament};
+use rusty_castle::application::tournament_run::{Outcome, TournamentRun};
+use rusty_castle::application::tournament_runner::GameSettings;
 
 fn tournament() -> Tournament {
     Tournament::new(

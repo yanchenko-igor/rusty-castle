@@ -328,5 +328,5 @@ pub fn default_path() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("rs-board").join("history.sqlite3")
+    base.join("rusty-castle").join("history.sqlite3")
 }

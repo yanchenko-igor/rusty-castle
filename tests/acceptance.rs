@@ -1,5 +1,5 @@
 //! Acceptance seeds, intentionally RED until behavior is implemented.
-use rs_board::{
+use rusty_castle::{
     Error,
     adapters::{engines::Protocol, notation},
     application::Session,

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 
 fn gtk_ready() -> bool {
     gtk::init().is_ok()

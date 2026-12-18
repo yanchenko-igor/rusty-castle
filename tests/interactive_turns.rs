@@ -2,8 +2,8 @@
 //!
 //! Regression: the engine played twice, then the game hung.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::tournament_runner::{GameSettings, InteractiveGame, Player};
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::tournament_runner::{GameSettings, InteractiveGame, Player};
 
 fn settings(engine: &str) -> GameSettings {
     GameSettings {
@@ -13,7 +13,7 @@ fn settings(engine: &str) -> GameSettings {
         depth: 1,
         max_moves: 100,
         opening: Vec::new(),
-        options: rs_board::application::engine_options::OptionValues::default(),
+        options: rusty_castle::application::engine_options::OptionValues::default(),
     }
 }
 
@@ -22,7 +22,7 @@ fn settings(engine: &str) -> GameSettings {
 /// It reads the position from the `position fen` line and picks a fixed legal
 /// reply, so it works for both colours.
 fn alternating_engine() -> String {
-    let path = std::env::temp_dir().join("rs-board-alternating-engine.sh");
+    let path = std::env::temp_dir().join("rusty-castle-alternating-engine.sh");
     if !path.exists() {
         // Replies with a move that is legal for the side to move in the
         // opening: white plays e2e4, black plays e7e5.

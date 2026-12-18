@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Rusty Castle
+Comment=Play, analyse, and review chess with UCI engines
+Exec=rusty-castle
+Icon=io.github.yanchenko_igor.RustyCastle
+Terminal=false
+Categories=Game;BoardGame;
+StartupWMClass=io.github.yanchenko_igor.RustyCastle
+Keywords=chess;board game;engine;analysis;

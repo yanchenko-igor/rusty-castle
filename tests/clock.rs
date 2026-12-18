@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rs_board::application::clock::{Clock, Side, TimeControl};
+use rusty_castle::application::clock::{Clock, Side, TimeControl};
 
 fn incremental(base_secs: u64, inc_secs: u64) -> TimeControl {
     TimeControl::Incremental {

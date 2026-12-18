@@ -23,7 +23,7 @@ use crate::application::engine_session::EngineSession;
 
 use helpers::{ask_promotion, cycle_piece, format_duration, square_name};
 
-const APP_ID: &str = "local.forgejo.igor.RsBoard";
+const APP_ID: &str = "io.github.yanchenko_igor.RustyCastle";
 
 type Shared = Rc<RefCell<Session>>;
 type EngineSlot = Rc<RefCell<Option<EngineSession>>>;
@@ -864,6 +864,7 @@ fn install_style() {
 }
 
 fn build_ui(app: &Application) {
+    crate::adapters::migration::migrate_legacy_data();
     install_style();
 
     let session: Shared = Rc::new(RefCell::new(Session::default()));
@@ -892,7 +893,7 @@ fn build_ui(app: &Application) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Chess Studio")
+        .title("Rusty Castle")
         .default_width(1280)
         .default_height(880)
         .build();
@@ -1077,7 +1078,7 @@ fn build_ui(app: &Application) {
     rail.set_margin_top(12);
     rail.set_margin_bottom(12);
 
-    let mark = gtk::Label::new(Some("\u{265E}"));
+    let mark = gtk::Label::new(Some("\u{265C}"));
     mark.add_css_class("app-mark");
     mark.set_size_request(40, 40);
     mark.set_halign(gtk::Align::Center);

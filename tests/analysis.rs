@@ -1,6 +1,6 @@
 //! Analysis parsing acceptance seeds (EN-04).
 
-use rs_board::application::analysis::{
+use rusty_castle::application::analysis::{
     Analysis, Score, ensure_bound, format_score, merge, parse_cecp_thinking, parse_uci_info,
     parse_uci_info_full,
 };

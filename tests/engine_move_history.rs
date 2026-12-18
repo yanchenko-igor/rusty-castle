@@ -3,7 +3,7 @@
 //! Regression: an engine's move only redrew the board, so the move list stayed
 //! stale, checkmate was not shown, and the game never reached the history.
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 
 #[test]
 fn gm02_checkmate_move_is_recorded_with_a_mate_suffix() {

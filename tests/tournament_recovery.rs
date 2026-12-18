@@ -3,11 +3,11 @@
 //! Regression: configured options never reached tournament engines, and a
 //! failed game left the run stuck.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::engine_options::OptionValues;
-use rs_board::application::tournament::{Format, Tournament};
-use rs_board::application::tournament_run::TournamentRun;
-use rs_board::application::tournament_runner::GameSettings;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::engine_options::OptionValues;
+use rusty_castle::application::tournament::{Format, Tournament};
+use rusty_castle::application::tournament_run::TournamentRun;
+use rusty_castle::application::tournament_runner::GameSettings;
 
 fn tournament() -> Tournament {
     Tournament::new(

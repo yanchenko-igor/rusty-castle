@@ -3,8 +3,8 @@
 //! Regression: the move list was empty during a tournament game because every
 //! position update cleared the history.
 
-use rs_board::application::Session;
-use rs_board::domain::Position;
+use rusty_castle::application::Session;
+use rusty_castle::domain::Position;
 
 #[test]
 fn en05_external_position_keeps_history() {

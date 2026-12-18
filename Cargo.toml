@@ -1,7 +1,11 @@
 [package]
-name = "rs-board"
+name = "rusty-castle"
 version = "0.1.0"
 edition = "2024"
+description = "Play, analyse, and review chess with UCI engines"
+authors = ["Igor Yanchenko"]
+license = "MIT"
+repository = "https://github.com/yanchenko-igor/rusty-castle"
 publish = false
 
 [dependencies]

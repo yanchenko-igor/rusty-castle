@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 
 /// Mirrors the presentation refresh path: snapshot state, drop the borrow,
 /// then re-enter a handler that mutates the session.

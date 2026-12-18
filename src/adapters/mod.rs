@@ -3,6 +3,7 @@
 pub mod engine_settings;
 pub mod engines;
 pub mod history_store;
+pub mod migration;
 pub mod notation;
 pub mod pgn;
 pub mod preferences;

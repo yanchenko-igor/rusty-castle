@@ -1,6 +1,6 @@
 //! Annotation acceptance seeds (EN-04).
 
-use rs_board::application::annotation::{Annotations, Nag};
+use rusty_castle::application::annotation::{Annotations, Nag};
 
 #[test]
 fn en04_comment_is_stored_and_rendered() {

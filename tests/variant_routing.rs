@@ -2,7 +2,7 @@
 //!
 //! Regression: after a white move in a variant, black must be able to move.
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 use shakmaty::variant::Variant;
 
 #[test]
@@ -17,7 +17,7 @@ fn gm04_black_can_move_after_white_in_atomic() {
 
 #[test]
 fn gm04_black_can_move_after_white_in_every_variant() {
-    for profile in rs_board::domain::variants::PROFILES {
+    for profile in rusty_castle::domain::variants::PROFILES {
         let mut session = Session::default();
         session.new_variant_game(profile.variant);
 

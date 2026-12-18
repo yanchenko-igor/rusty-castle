@@ -1,4 +1,21 @@
-# Fresh implementation behavioral specification
+# Rusty Castle
+
+Rusty Castle is a GTK4 desktop chess application for playing, analysing, and
+reviewing games with UCI engines. It is written in Rust and stores finished
+games and engine reviews in a local SQLite database.
+
+- **Product:** Rusty Castle
+- **Crate / binary:** `rusty-castle`
+- **Application ID:** `io.github.yanchenko_igor.RustyCastle`
+- **Repository (target):** [github.com/yanchenko-igor/rusty-castle](https://github.com/yanchenko-igor/rusty-castle)
+- **Source license:** MIT
+- **Binary license:** GPL-3.0-or-later when built with Shakmaty; see [docs/LICENSING.md](docs/LICENSING.md)
+
+See [docs/RELEASE.md](docs/RELEASE.md) for branding decisions and the release
+checklist. The sections below are the implementation specification and the
+development scaffold that guided the app.
+
+## Implementation specification
 
 ## Standalone package
 
@@ -8,7 +25,7 @@ Historical citations such as `doc/xboard.texi:123-135` and `engine-intf.html:427
 
 Standalone does not mean implementation-complete: the decisions in [scope.md](scope.md), normative variant rule profiles, protocol profiles, and concrete acceptance fixtures still need to be resolved or supplied. Requirements must not be inferred from unavailable historical citations. Expand approved behavior into this package before delegating implementation that depends on missing detail.
 
-**DRAFT for product approval — unimplemented; no runtime verification.** This package covers the entire application's behavioral surface. Coverage is an inventory for decisions, not approval to ship every feature in release 1.
+**Implementation note.** The application is implemented and covered by the test suite. This section records the original behavioral specification and the decisions behind it.
 
 “Clean room” here means a fresh implementation informed by existing behavior, documentation, and source inspection, without copying implementation code. It does **not** mean formal legal clean-room isolation or establish legal independence. Asset reuse requires a separate decision. No language, toolkit, platform, architecture, or implementation work is approved.
 
@@ -33,12 +50,13 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Ordinary-chess rules via Shakmaty (GPL-3.0-or-later), behind the domain boundary
 - Click-to-move with legal-move highlighting, typed UCI/SAN entry
 - Promotion picker including underpromotion
-- Move list with click-to-inspect and `|<` `<` `>` `>|` navigation
+- Move list with click-to-inspect and first/previous/next/last navigation
 - Keyboard navigation (arrows, Home, End)
 - Variations: playing from history branches without altering the main line; Revert discards the branch
 - Position editing mode (click cycles pieces), side-to-move flip
 - PGN open/save with semantic round trips and nonstandard starts
 - Multi-game collections with a game selector, filtering, and export
+- Chess variants: Atomic, Antichess, King of the Hill, Three-check, Crazyhouse, Racing Kings, and Horde
 - Engine play over UCI and CECP subprocesses
 - Engine analysis: score, depth, and principal variations bound to their position
 - Move annotations: comments and numeric annotation glyphs
@@ -50,12 +68,12 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Board coordinates and single-instance application
 - Dark studio theme: amber accent, slate board, rounded cards, symbolic navigation
 - Cburnett vector pieces for both colours, including detail lines and eyes
+- Engine-vs-engine tournaments with round-robin, cycle, and gauntlet formats
 
 ### Not yet implemented
 
-- Engine-vs-engine play and side selection
+- ICS play
 - Opening books and EPD suites
-- Variants, tournaments, ICS
 - Drag-and-drop input
 
 See [PLAN.md](PLAN.md) for staged delivery.

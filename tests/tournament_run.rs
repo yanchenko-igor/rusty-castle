@@ -2,10 +2,10 @@
 //!
 //! The run is the single owner of a tournament's game, progress, and engines.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::tournament::{Format, GameResult, Tournament};
-use rs_board::application::tournament_run::{Outcome, TournamentRun};
-use rs_board::application::tournament_runner::GameSettings;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::tournament::{Format, GameResult, Tournament};
+use rusty_castle::application::tournament_run::{Outcome, TournamentRun};
+use rusty_castle::application::tournament_runner::GameSettings;
 
 fn tournament() -> Tournament {
     Tournament::new(
@@ -24,13 +24,13 @@ fn settings(engine: &str) -> GameSettings {
         depth: 1,
         max_moves: 100,
         opening: Vec::new(),
-        options: rs_board::application::engine_options::OptionValues::default(),
+        options: rusty_castle::application::engine_options::OptionValues::default(),
     }
 }
 
 /// An engine that answers with a legal move for the side to move.
 fn alternating_engine() -> String {
-    let path = std::env::temp_dir().join("rs-board-run-engine.sh");
+    let path = std::env::temp_dir().join("rusty-castle-run-engine.sh");
     if !path.exists() {
         let script = "#!/bin/sh\nfen=\"\"\nwhile read line; do\n  case \"$line\" in\n    position*) fen=\"$line\" ;;\n    go*)\n      case \"$fen\" in\n        *\" w \"*) echo \"bestmove e2e4\" ;;\n        *\" b \"*) echo \"bestmove e7e5\" ;;\n        *) echo \"bestmove 0000\" ;;\n      esac\n      ;;\n    quit) exit 0 ;;\n  esac\ndone\n";
         std::fs::write(&path, script).expect("write");
@@ -74,7 +74,7 @@ fn en05_human_game_starts_from_the_standard_position() {
     let position = run.start_next().expect("start").expect("position");
     assert_eq!(
         position.fen(),
-        rs_board::domain::Position::default().fen(),
+        rusty_castle::domain::Position::default().fen(),
         "a human game starts from the standard position"
     );
 }

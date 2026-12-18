@@ -1,6 +1,6 @@
 //! Variant session integration acceptance seeds (GM-04).
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 use shakmaty::variant::Variant;
 
 #[test]

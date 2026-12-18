@@ -3,9 +3,9 @@
 //! Uses scripted shell engines so games are deterministic and need no real
 //! chess engine.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::tournament::{Format, GameResult, Progress, Tournament};
-use rs_board::application::tournament_runner::{GameSettings, play_game, run_tournament};
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::tournament::{Format, GameResult, Progress, Tournament};
+use rusty_castle::application::tournament_runner::{GameSettings, play_game, run_tournament};
 
 /// An engine that plays a fixed sequence of moves, one per `go`.
 ///
@@ -21,7 +21,7 @@ fn sequence_engine(moves: &[&str]) -> String {
         .map(|mv| mv.replace(['/', ' '], "_"))
         .collect::<Vec<_>>()
         .join("-");
-    let path = std::env::temp_dir().join(format!("rs-board-engine-{key}.sh"));
+    let path = std::env::temp_dir().join(format!("rusty-castle-engine-{key}.sh"));
     if path.exists() {
         return path.to_string_lossy().into_owned();
     }
@@ -48,7 +48,7 @@ fn settings(white: &str, black: &str) -> GameSettings {
         depth: 1,
         max_moves: 6,
         opening: Vec::new(),
-        options: rs_board::application::engine_options::OptionValues::default(),
+        options: rusty_castle::application::engine_options::OptionValues::default(),
     }
 }
 
@@ -189,8 +189,8 @@ fn en05_standings_are_available_after_a_run() {
 
 #[test]
 fn en05_opening_moves_are_part_of_the_recorded_history() {
-    use rs_board::application::reviewer::line_from_san;
-    use rs_board::application::tournament_runner::{InteractiveGame, Player};
+    use rusty_castle::application::reviewer::line_from_san;
+    use rusty_castle::application::tournament_runner::{InteractiveGame, Player};
 
     let white = sequence_engine(&["g1f3", "f1c4"]);
     let black = sequence_engine(&["b8c6", "g8f6"]);

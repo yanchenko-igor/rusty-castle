@@ -1,7 +1,7 @@
 //! Session import/export acceptance seeds.
 
-use rs_board::adapters::pgn::{Game, parse_pgn, write_pgn};
-use rs_board::application::Session;
+use rusty_castle::adapters::pgn::{Game, parse_pgn, write_pgn};
+use rusty_castle::application::Session;
 
 const GAME: &str = r#"[Event "Test"]
 [White "Alpha"]

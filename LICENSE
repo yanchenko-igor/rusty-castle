@@ -1,0 +1,6 @@
+Rusty Castle source code is licensed under MIT.
+
+See LICENSE-MIT.
+
+Builds that link the Shakmaty crate are combined works and must be distributed
+under GPL-3.0-or-later. See docs/LICENSING.md.

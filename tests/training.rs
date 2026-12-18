@@ -1,7 +1,7 @@
 //! Training acceptance seeds (EN-04).
 
-use rs_board::application::training::{Guess, Training};
-use rs_board::domain::Position;
+use rusty_castle::application::training::{Guess, Training};
+use rusty_castle::domain::Position;
 
 fn training() -> Training {
     Training::new(

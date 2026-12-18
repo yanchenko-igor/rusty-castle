@@ -1,7 +1,7 @@
 //! Renders the board to a PNG so geometry and coordinates can be inspected
 //! without a display. Run with `cargo test --test render -- --nocapture`.
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 
 #[test]
 fn renders_starting_position_to_png() {
@@ -16,10 +16,10 @@ fn renders_starting_position_to_png() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // Exercise the real drawing path, including coordinates.
-    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, None, None, false);
+    rusty_castle::presentation::board::draw_board(&cr, 480, 480, &session, None, None, false);
 
     surface.flush();
-    let path = std::env::temp_dir().join("rs-board-start.png");
+    let path = std::env::temp_dir().join("rusty-castle-start.png");
     let mut file = std::fs::File::create(&path).expect("create png");
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());
@@ -37,10 +37,10 @@ fn renders_selected_square_with_highlights() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // e2 is index 52 in board order.
-    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, Some(52), None, false);
+    rusty_castle::presentation::board::draw_board(&cr, 480, 480, &session, Some(52), None, false);
 
     surface.flush();
-    let path = std::env::temp_dir().join("rs-board-selected.png");
+    let path = std::env::temp_dir().join("rusty-castle-selected.png");
     let mut file = std::fs::File::create(&path).expect("create png");
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());
@@ -48,7 +48,7 @@ fn renders_selected_square_with_highlights() {
 
 #[test]
 fn renders_a_review_badge_on_the_destination_square() {
-    use rs_board::application::review::{MoveQuality, destination_index};
+    use rusty_castle::application::review::{MoveQuality, destination_index};
 
     let mut session = Session::default();
     session.play_san_move("e4").expect("e4");
@@ -64,7 +64,7 @@ fn renders_a_review_badge_on_the_destination_square() {
 
     // The second move's badge sits on e5.
     let index = destination_index("e7e5").expect("destination");
-    rs_board::presentation::board::draw_board(
+    rusty_castle::presentation::board::draw_board(
         &cr,
         480,
         480,
@@ -75,7 +75,7 @@ fn renders_a_review_badge_on_the_destination_square() {
     );
 
     surface.flush();
-    let path = std::env::temp_dir().join("rs-board-badge.png");
+    let path = std::env::temp_dir().join("rusty-castle-badge.png");
     let mut file = std::fs::File::create(&path).expect("create png");
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());
@@ -83,7 +83,7 @@ fn renders_a_review_badge_on_the_destination_square() {
 
 #[test]
 fn renders_a_badge_on_a_top_rank_square() {
-    use rs_board::application::review::MoveQuality;
+    use rusty_castle::application::review::MoveQuality;
 
     let session = Session::default();
     let surface =
@@ -91,7 +91,7 @@ fn renders_a_badge_on_a_top_rank_square() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // h8 is the top-right square: its file letter shares the badge corner.
-    rs_board::presentation::board::draw_board(
+    rusty_castle::presentation::board::draw_board(
         &cr,
         480,
         480,
@@ -102,20 +102,23 @@ fn renders_a_badge_on_a_top_rank_square() {
     );
 
     surface.flush();
-    let path = std::env::temp_dir().join("rs-board-badge-top.png");
+    let path = std::env::temp_dir().join("rusty-castle-badge-top.png");
     let mut file = std::fs::File::create(&path).expect("create png");
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());
 }
 
 /// Counts light pixels inside a badge, proving that its mark was drawn.
-fn badge_light_pixels(quality: rs_board::application::review::MoveQuality, square: usize) -> usize {
+fn badge_light_pixels(
+    quality: rusty_castle::application::review::MoveQuality,
+    square: usize,
+) -> usize {
     let session = Session::default();
     let mut surface =
         gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 480, 480).expect("surface");
     {
         let cr = gtk4::cairo::Context::new(&surface).expect("context");
-        rs_board::presentation::board::draw_board(
+        rusty_castle::presentation::board::draw_board(
             &cr,
             480,
             480,
@@ -159,7 +162,7 @@ fn badge_light_pixels(quality: rs_board::application::review::MoveQuality, squar
 
 #[test]
 fn every_grade_draws_a_visible_mark() {
-    use rs_board::application::review::MoveQuality;
+    use rusty_castle::application::review::MoveQuality;
 
     // A font glyph for ★ or ✓ is missing from many fonts, and Cairo's toy text
     // API does not fall back: those badges used to be empty circles.
@@ -183,7 +186,7 @@ fn every_grade_draws_a_visible_mark() {
 
 #[test]
 fn renders_every_piece_with_visible_geometry() {
-    use rs_board::presentation::pieces::draw_piece;
+    use rusty_castle::presentation::pieces::draw_piece;
 
     let letters = ['p', 'r', 'n', 'b', 'q', 'k'];
     let cell = 96;
@@ -243,7 +246,7 @@ fn renders_every_piece_with_visible_geometry() {
     }
     drop(data);
 
-    let path = std::env::temp_dir().join("rs-board-pieces.png");
+    let path = std::env::temp_dir().join("rusty-castle-pieces.png");
     let mut file = std::fs::File::create(&path).expect("create png");
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());
@@ -251,7 +254,7 @@ fn renders_every_piece_with_visible_geometry() {
 
 #[test]
 fn review_badges_show_their_marks_at_table_size() {
-    use rs_board::application::review::MoveQuality;
+    use rusty_castle::application::review::MoveQuality;
 
     let icon = 24i32;
     let radius = icon as f64 * 0.38;
@@ -274,7 +277,7 @@ fn review_badges_show_their_marks_at_table_size() {
             let cr = gtk4::cairo::Context::new(&surface).expect("context");
             cr.set_source_rgb(1.0, 1.0, 1.0);
             cr.paint().expect("paint");
-            rs_board::presentation::board::draw_quality_badge(&cr, cx, cy, radius, quality);
+            rusty_castle::presentation::board::draw_quality_badge(&cr, cx, cy, radius, quality);
         }
         surface.flush();
 
@@ -311,7 +314,7 @@ fn review_badges_show_their_marks_at_table_size() {
 
 #[test]
 fn renders_a_flipped_board_with_a_badge() {
-    use rs_board::application::review::{MoveQuality, destination_index};
+    use rusty_castle::application::review::{MoveQuality, destination_index};
 
     let mut session = Session::default();
     session.play_san_move("e4").expect("e4");
@@ -322,7 +325,7 @@ fn renders_a_flipped_board_with_a_badge() {
         gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 480, 480).expect("surface");
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
     let index = destination_index("e7e5").expect("destination");
-    rs_board::presentation::board::draw_board(
+    rusty_castle::presentation::board::draw_board(
         &cr,
         480,
         480,
@@ -333,7 +336,7 @@ fn renders_a_flipped_board_with_a_badge() {
     );
 
     surface.flush();
-    let path = std::env::temp_dir().join("rs-board-flipped.png");
+    let path = std::env::temp_dir().join("rusty-castle-flipped.png");
     let mut file = std::fs::File::create(&path).expect("create png");
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());

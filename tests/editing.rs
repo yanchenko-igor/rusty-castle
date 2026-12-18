@@ -1,7 +1,7 @@
 //! Position editing acceptance seeds (GM-02).
 
-use rs_board::application::Session;
-use rs_board::domain::Position;
+use rusty_castle::application::Session;
+use rusty_castle::domain::Position;
 
 #[test]
 fn gm02_clearing_a_square_removes_the_piece() {

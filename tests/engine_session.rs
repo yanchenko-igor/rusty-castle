@@ -1,8 +1,8 @@
 //! Engine session acceptance seeds.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::engine_session::EngineSession;
-use rs_board::domain::Position;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::engine_session::EngineSession;
+use rusty_castle::domain::Position;
 
 fn scripted_uci() -> (&'static str, Vec<&'static str>) {
     (

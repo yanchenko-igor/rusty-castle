@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.yanchenko_igor.RustyCastle</id>
+  <name>Rusty Castle</name>
+  <summary>Play, analyse, and review chess with UCI engines</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      Rusty Castle is a GTK4 desktop chess application for playing, analysing,
+      and reviewing games. It speaks UCI to external engines, keeps a local
+      history of finished games, and stores engine reviews alongside each game.
+    </p>
+    <p>
+      The board supports standard chess and the variants provided by the
+      application, with a dark studio interface, clocks, captured material, and
+      per-side review statistics.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.yanchenko_igor.RustyCastle.desktop</launchable>
+  <url type="homepage">https://github.com/yanchenko-igor/rusty-castle</url>
+  <url type="bugtracker">https://github.com/yanchenko-igor/rusty-castle/issues</url>
+  <provides>
+    <binary>rusty-castle</binary>
+  </provides>
+  <categories>
+    <category>Game</category>
+    <category>BoardGame</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

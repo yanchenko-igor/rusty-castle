@@ -2,8 +2,8 @@
 //!
 //! Skips when no engine is installed.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::engine_session::EngineSession;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::engine_session::EngineSession;
 
 fn find_engine() -> Option<String> {
     for candidate in [

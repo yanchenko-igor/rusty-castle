@@ -1,3 +1,3 @@
 fn main() -> gtk4::glib::ExitCode {
-    rs_board::presentation::run()
+    rusty_castle::presentation::run()
 }

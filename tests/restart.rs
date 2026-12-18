@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use rs_board::application::Session;
-use rs_board::application::clock::TimeControl;
+use rusty_castle::application::Session;
+use rusty_castle::application::clock::TimeControl;
 
 fn played_session() -> Session {
     let mut session = Session::default();

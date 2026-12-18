@@ -2,7 +2,7 @@
 //!
 //! Regression: two tournaments produced identical games in the same order.
 
-use rs_board::application::tournament_runner::opening_for;
+use rusty_castle::application::tournament_runner::opening_for;
 
 /// The seed the UI derives from a pairing.
 fn pairing_seed(white: &str, black: &str) -> usize {

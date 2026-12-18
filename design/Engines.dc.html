@@ -63,7 +63,7 @@ Engines
 </sc-for>
 <button type="button" onClick="{{startAdd}}" class="hov" style="padding: 18px 16px; border-radius: 12px; border: 1.5px dashed #3E444C; background: transparent; color: #A3A9B0; font-weight: 600; cursor: pointer">+ Add an engine executable</button>
 <div style="margin-top: auto; padding: 14px 16px; border-radius: 12px; background: #1B1E22; border: 1px solid #2E3238; font-size: 12.5px; line-height: 1.5; color: #A3A9B0">
-Engines run as separate processes. Chess Studio talks to them over stdin and stdout using UCI, so any compliant engine can be added.
+Engines run as separate processes. Rusty Castle talks to them over stdin and stdout using UCI, so any compliant engine can be added.
 </div>
 </section>
 
@@ -168,7 +168,7 @@ Engines run as separate processes. Chess Studio talks to them over stdin and std
 </div>
 <ol style="margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
 <li style="background: #16181C; border-radius: 10px; padding: 16px"><div style="font-size: 12px; font-weight: 700; color: {{accent}}">1 · Locate</div><div style="margin-top: 6px; line-height: 1.5">Pick the engine file. It is started as a child process.</div></li>
-<li style="background: #16181C; border-radius: 10px; padding: 16px"><div style="font-size: 12px; font-weight: 700; color: {{accent}}">2 · Handshake</div><div style="margin-top: 6px; line-height: 1.5">Chess Studio sends <span style="font-family: 'JetBrains Mono', monospace">uci</span> and waits for <span style="font-family: 'JetBrains Mono', monospace">uciok</span>, reading the engine name and its options.</div></li>
+<li style="background: #16181C; border-radius: 10px; padding: 16px"><div style="font-size: 12px; font-weight: 700; color: {{accent}}">2 · Handshake</div><div style="margin-top: 6px; line-height: 1.5">Rusty Castle sends <span style="font-family: 'JetBrains Mono', monospace">uci</span> and waits for <span style="font-family: 'JetBrains Mono', monospace">uciok</span>, reading the engine name and its options.</div></li>
 <li style="background: #16181C; border-radius: 10px; padding: 16px"><div style="font-size: 12px; font-weight: 700; color: {{accent}}">3 · Confirm</div><div style="margin-top: 6px; line-height: 1.5">Review the options it reports, then save it to your list.</div></li>
 </ol>
 </div>

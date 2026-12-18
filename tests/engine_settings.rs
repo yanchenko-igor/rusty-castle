@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use rs_board::adapters::engine_settings::{EngineSettings, EngineSettingsStore};
-use rs_board::adapters::preferences::Preferences;
-use rs_board::application::engine_options::OptionValues;
+use rusty_castle::adapters::engine_settings::{EngineSettings, EngineSettingsStore};
+use rusty_castle::adapters::preferences::Preferences;
+use rusty_castle::application::engine_options::OptionValues;
 
 fn temp_path(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "rs-board-engine-settings-{name}-{}",
+        "rusty-castle-engine-settings-{name}-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);

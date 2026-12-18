@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
-use rs_board::adapters::engines::{Engine, EngineEvent, Protocol};
+use rusty_castle::adapters::engines::{Engine, EngineEvent, Protocol};
 
 /// A tiny shell engine that echoes a fixed handshake and one move.
 fn scripted_engine() -> (&'static str, Vec<&'static str>) {

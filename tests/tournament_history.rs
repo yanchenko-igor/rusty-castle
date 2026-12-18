@@ -3,10 +3,10 @@
 //! Regression: the move list stayed empty during a tournament game because the
 //! streaming path only redrew the board.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::tournament::{Format, Tournament};
-use rs_board::application::tournament_run::{Outcome, TournamentRun};
-use rs_board::application::tournament_runner::GameSettings;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::tournament::{Format, Tournament};
+use rusty_castle::application::tournament_run::{Outcome, TournamentRun};
+use rusty_castle::application::tournament_runner::GameSettings;
 
 fn tournament() -> Tournament {
     Tournament::new(
@@ -25,7 +25,7 @@ fn settings(engine: &str) -> GameSettings {
         depth: 1,
         max_moves: 12,
         opening: Vec::new(),
-        options: rs_board::application::engine_options::OptionValues::default(),
+        options: rusty_castle::application::engine_options::OptionValues::default(),
     }
 }
 

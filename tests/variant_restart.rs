@@ -3,7 +3,7 @@
 //! Regression: Restart and New must keep the board and the selected variant
 //! in agreement.
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 use shakmaty::variant::Variant;
 
 #[test]
@@ -58,7 +58,7 @@ fn gm04_new_game_clears_the_variant() {
 
 #[test]
 fn gm04_restart_in_every_variant_keeps_its_identity() {
-    for profile in rs_board::domain::variants::PROFILES {
+    for profile in rusty_castle::domain::variants::PROFILES {
         let mut session = Session::default();
         session.new_variant_game(profile.variant);
         session.restart();

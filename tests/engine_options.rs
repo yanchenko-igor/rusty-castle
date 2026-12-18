@@ -1,6 +1,6 @@
 //! UCI option parsing and application (EN-01).
 
-use rs_board::application::engine_options::{
+use rusty_castle::application::engine_options::{
     CURATED, EngineOption, OptionKind, OptionSet, OptionValues, parse_option_line,
 };
 

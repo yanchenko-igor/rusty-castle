@@ -1,9 +1,9 @@
 //! SQLite history persistence.
 
-use rs_board::adapters::history_store::HistoryStore;
-use rs_board::application::analysis::Score;
-use rs_board::application::history::{GameHistory, HistoryEntry};
-use rs_board::application::review::{MoveQuality, Review};
+use rusty_castle::adapters::history_store::HistoryStore;
+use rusty_castle::application::analysis::Score;
+use rusty_castle::application::history::{GameHistory, HistoryEntry};
+use rusty_castle::application::review::{MoveQuality, Review};
 
 fn entry(white: &str, moves: &[&str]) -> HistoryEntry {
     HistoryEntry {
@@ -35,7 +35,8 @@ fn reviewed_game() -> HistoryEntry {
 }
 
 fn temp_path(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("rs-board-store-{name}-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("rusty-castle-store-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir.join("history.sqlite3")
 }
@@ -108,7 +109,7 @@ fn saving_replaces_the_previous_contents() {
 
 #[test]
 fn a_long_review_is_stored_and_restored() {
-    use rs_board::application::reviewer::line_from_san;
+    use rusty_castle::application::reviewer::line_from_san;
 
     let mut sans = Vec::new();
     for _ in 0..24 {

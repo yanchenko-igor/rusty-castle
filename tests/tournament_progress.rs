@@ -3,7 +3,7 @@
 //! Regression: pressing Run repeatedly must advance the tournament one game at
 //! a time, not restart it.
 
-use rs_board::application::tournament::{Format, GameResult, Progress, Tournament};
+use rusty_castle::application::tournament::{Format, GameResult, Progress, Tournament};
 
 fn tournament() -> Tournament {
     Tournament::new(

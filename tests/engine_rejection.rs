@@ -1,14 +1,14 @@
 //! Engine rejection and interruption acceptance seeds (EN-03).
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::engine_session::EngineSession;
-use rs_board::domain::Position;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::engine_session::EngineSession;
+use rusty_castle::domain::Position;
 
 fn scripted(script: &'static str) -> (&'static str, Vec<&'static str>) {
     ("sh", vec!["-c", script])
 }
 
-fn poll_until(session: &EngineSession) -> Option<Result<String, rs_board::Error>> {
+fn poll_until(session: &EngineSession) -> Option<Result<String, rusty_castle::Error>> {
     for _ in 0..200 {
         if let Some(result) = session.poll_move() {
             return Some(result);
@@ -31,7 +31,7 @@ fn en03_cecp_illegal_move_is_reported_as_rejection() {
 
     let result = poll_until(&session).expect("engine response");
     match result {
-        Err(rs_board::Error::IllegalMove(mv)) => assert_eq!(mv, "e2e4"),
+        Err(rusty_castle::Error::IllegalMove(mv)) => assert_eq!(mv, "e2e4"),
         other => panic!("expected rejection, got {other:?}"),
     }
     session.shutdown().expect("shutdown");

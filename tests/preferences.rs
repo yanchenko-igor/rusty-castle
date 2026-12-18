@@ -1,6 +1,6 @@
 //! Preferences persistence acceptance seeds (CF-01).
 
-use rs_board::adapters::preferences::Preferences;
+use rusty_castle::adapters::preferences::Preferences;
 
 #[test]
 fn cf01_round_trips_through_text() {
@@ -24,7 +24,7 @@ fn cf01_escapes_separators_and_newlines() {
 
 #[test]
 fn cf01_missing_file_yields_defaults() {
-    let path = std::env::temp_dir().join("rs-board-missing-prefs.conf");
+    let path = std::env::temp_dir().join("rusty-castle-missing-prefs.conf");
     let _ = std::fs::remove_file(&path);
     let prefs = Preferences::load(&path).expect("load");
     assert_eq!(prefs, Preferences::default());
@@ -32,7 +32,7 @@ fn cf01_missing_file_yields_defaults() {
 
 #[test]
 fn cf01_save_then_load_preserves_values() {
-    let dir = std::env::temp_dir().join("rs-board-prefs-test");
+    let dir = std::env::temp_dir().join("rusty-castle-prefs-test");
     let path = dir.join("preferences.conf");
     let _ = std::fs::remove_dir_all(&dir);
 

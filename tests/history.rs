@@ -1,6 +1,6 @@
 //! Session history and navigation acceptance seeds.
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 
 #[test]
 fn gm02_history_records_san_and_uci() {

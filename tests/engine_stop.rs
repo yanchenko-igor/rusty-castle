@@ -3,9 +3,9 @@
 //! A UCI engine answers `stop` with `bestmove` for the partial search, so a
 //! move that would take too long still yields a legal move.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::engine_session::EngineSession;
-use rs_board::domain::Position;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::engine_session::EngineSession;
+use rusty_castle::domain::Position;
 
 fn find_engine() -> Option<String> {
     for candidate in [

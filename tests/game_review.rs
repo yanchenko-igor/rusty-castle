@@ -3,10 +3,10 @@
 //! These seeds cover the grading rules and the SAN-to-UCI replay without GTK or
 //! a real engine.
 
-use rs_board::application::Session;
-use rs_board::application::analysis::Score;
-use rs_board::application::review::{MoveQuality, Review};
-use rs_board::application::reviewer::{line_from_san, positions};
+use rusty_castle::application::Session;
+use rusty_castle::application::analysis::Score;
+use rusty_castle::application::review::{MoveQuality, Review};
+use rusty_castle::application::reviewer::{line_from_san, positions};
 
 fn score(cp: i32) -> Option<Score> {
     Some(Score::Centipawns(cp))
@@ -152,7 +152,7 @@ fn side_statistics_split_moves_by_colour() {
 
 #[test]
 fn side_statistics_add_up_to_every_move() {
-    use rs_board::application::review::CATEGORIES;
+    use rusty_castle::application::review::CATEGORIES;
 
     let moves = line();
     let scores = [score(20), score(-20), score(25), score(-25), score(30)];
@@ -186,14 +186,14 @@ fn a_recorded_game_replays_from_san_to_uci() {
     assert_eq!(positions.len(), 3);
     assert_eq!(
         positions[0].fen(),
-        rs_board::domain::Position::default().fen()
+        rusty_castle::domain::Position::default().fen()
     );
     assert_ne!(positions[1].fen(), positions[0].fen());
 }
 
 #[test]
 fn badge_follows_the_shown_position() {
-    use rs_board::application::review::badge_for;
+    use rusty_castle::application::review::badge_for;
 
     let mut session = Session::default();
     session.play_san_move("e4").expect("e4");
@@ -240,7 +240,7 @@ fn an_illegal_recorded_move_is_rejected() {
 
 #[test]
 fn destination_square_comes_from_the_uci_move() {
-    use rs_board::application::review::destination_index;
+    use rusty_castle::application::review::destination_index;
     // e4 is the fourth file, fourth rank: index 36 in board order (a8 = 0).
     assert_eq!(destination_index("e2e4"), Some(36));
     // A promotion still only needs the destination square.
@@ -253,7 +253,7 @@ fn destination_square_comes_from_the_uci_move() {
 
 #[test]
 fn grades_have_distinct_colours() {
-    use rs_board::application::review::MoveQuality;
+    use rusty_castle::application::review::MoveQuality;
     // Good moves read green, problem moves read warm: the badge must say the
     // same thing as the mark.
     for good in [
@@ -281,14 +281,16 @@ fn grades_have_distinct_colours() {
 fn a_reviewed_game_places_badges_on_the_played_moves() {
     use std::os::unix::fs::PermissionsExt;
 
-    use rs_board::application::engine_options::OptionValues;
-    use rs_board::application::review::badge_for;
-    use rs_board::application::reviewer::review_line;
+    use rusty_castle::application::engine_options::OptionValues;
+    use rusty_castle::application::review::badge_for;
+    use rusty_castle::application::reviewer::review_line;
 
     // A tiny UCI engine: it answers the three positions of `1. e4 e5` with
     // scores that make e4 best and e5 a blunder.
-    let path =
-        std::env::temp_dir().join(format!("rs-board-review-engine-{}.sh", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "rusty-castle-review-engine-{}.sh",
+        std::process::id()
+    ));
     std::fs::write(
         &path,
         r#"#!/bin/sh

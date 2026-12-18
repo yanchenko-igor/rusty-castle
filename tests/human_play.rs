@@ -1,7 +1,7 @@
 //! Human participation and opening variety acceptance seeds (EN-05).
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::tournament_runner::{
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::tournament_runner::{
     GameSettings, InteractiveGame, Player, opening_for,
 };
 
@@ -13,7 +13,7 @@ fn settings() -> GameSettings {
         depth: 1,
         max_moves: 50,
         opening: Vec::new(),
-        options: rs_board::application::engine_options::OptionValues::default(),
+        options: rusty_castle::application::engine_options::OptionValues::default(),
     }
 }
 
@@ -26,14 +26,14 @@ fn en05_openings_vary_between_rounds() {
 
 #[test]
 fn en05_openings_cycle() {
-    let count = rs_board::application::tournament_runner::OPENINGS.len();
+    let count = rusty_castle::application::tournament_runner::OPENINGS.len();
     assert_eq!(opening_for(0), opening_for(count));
 }
 
 #[test]
 fn en05_openings_are_legal() {
-    use rs_board::domain::Position;
-    for index in 0..rs_board::application::tournament_runner::OPENINGS.len() {
+    use rusty_castle::domain::Position;
+    for index in 0..rusty_castle::application::tournament_runner::OPENINGS.len() {
         let mut position = Position::default();
         for mv in opening_for(index) {
             position = position
@@ -55,7 +55,7 @@ fn en05_human_move_is_applied() {
     game.play_human_move("e2e4").expect("human move");
     assert_ne!(
         game.position().fen(),
-        rs_board::domain::Position::default().fen()
+        rusty_castle::domain::Position::default().fen()
     );
 }
 
@@ -96,14 +96,14 @@ fn en05_opening_is_applied_before_play() {
     let game = InteractiveGame::new(settings, Player::Human, Player::Human).expect("start");
     assert_ne!(
         game.position().fen(),
-        rs_board::domain::Position::default().fen(),
+        rusty_castle::domain::Position::default().fen(),
         "opening moves must be applied"
     );
 }
 
 /// A scripted engine that always answers with a legal first move.
 fn scripted_engine() -> String {
-    let path = std::env::temp_dir().join("rs-board-interactive-engine.sh");
+    let path = std::env::temp_dir().join("rusty-castle-interactive-engine.sh");
     if !path.exists() {
         let script = "#!/bin/sh\nwhile read line; do\n  case \"$line\" in\n    go*) echo \"bestmove e2e4\" ;;\n    quit) exit 0 ;;\n  esac\ndone\n";
         std::fs::write(&path, script).expect("write");

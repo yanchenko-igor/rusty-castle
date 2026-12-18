@@ -1,7 +1,7 @@
 //! Collection browsing and filtering acceptance seeds (FN-02).
 
-use rs_board::adapters::pgn::{Game, parse_pgn};
-use rs_board::application::collection::{Collection, Filter};
+use rusty_castle::adapters::pgn::{Game, parse_pgn};
+use rusty_castle::application::collection::{Collection, Filter};
 
 const COLLECTION: &str = r#"[Event "Club Championship"]
 [White "Alpha"]

@@ -1,7 +1,7 @@
 //! Tournament persistence and recovery acceptance seeds (EN-05).
 
-use rs_board::adapters::tournament_store::SavedTournament;
-use rs_board::application::tournament::{Format, GameResult, Pairing, Tournament};
+use rusty_castle::adapters::tournament_store::SavedTournament;
+use rusty_castle::application::tournament::{Format, GameResult, Pairing, Tournament};
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_owned()).collect()
@@ -103,7 +103,7 @@ fn en05_openings_survive_a_round_trip() {
 
 #[test]
 fn en05_save_then_load_preserves_progress() {
-    let dir = std::env::temp_dir().join("rs-board-tournament-test");
+    let dir = std::env::temp_dir().join("rusty-castle-tournament-test");
     let path = dir.join("tournament.txt");
     let _ = std::fs::remove_dir_all(&dir);
 

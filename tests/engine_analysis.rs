@@ -1,9 +1,9 @@
 //! Engine analysis integration acceptance seeds (EN-04).
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::analysis::{Analysis, Score, format_score};
-use rs_board::application::engine_session::EngineSession;
-use rs_board::domain::Position;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::analysis::{Analysis, Score, format_score};
+use rusty_castle::application::engine_session::EngineSession;
+use rusty_castle::domain::Position;
 
 fn scripted_analysis() -> (&'static str, Vec<&'static str>) {
     (
@@ -70,7 +70,7 @@ fn en04_analysis_score_formats_for_display() {
 
 #[test]
 fn en04_analysis_stays_bound_to_its_position() {
-    use rs_board::application::analysis::ensure_bound;
+    use rusty_castle::application::analysis::ensure_bound;
     let start = Position::default();
     let other = Position::from_fen("7k/8/8/8/8/8/8/K7 w - - 0 1").expect("fen");
     assert!(ensure_bound(&start.fen(), &start.fen()).is_ok());

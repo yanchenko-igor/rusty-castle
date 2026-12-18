@@ -1,7 +1,7 @@
 //! Promotion and legal-move query acceptance seeds.
 
-use rs_board::application::Session;
-use rs_board::domain::Position;
+use rusty_castle::application::Session;
+use rusty_castle::domain::Position;
 
 /// White pawn on b7, black king on h8, white king on a1.
 const PROMOTION_FEN: &str = "7k/1P6/8/8/8/8/8/K7 w - - 0 1";

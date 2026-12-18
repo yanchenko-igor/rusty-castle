@@ -1,6 +1,6 @@
 //! PGN interchange acceptance seeds.
 
-use rs_board::adapters::pgn::{Game, parse_pgn, write_pgn};
+use rusty_castle::adapters::pgn::{Game, parse_pgn, write_pgn};
 
 const TWO_GAMES: &str = r#"[Event "First"]
 [White "Alpha"]

@@ -1,7 +1,7 @@
 //! Captured pieces and material balance.
 
-use rs_board::application::Session;
-use rs_board::application::material::{Captured, captured, piece_value};
+use rusty_castle::application::Session;
+use rusty_castle::application::material::{Captured, captured, piece_value};
 
 fn play(session: &mut Session, moves: &[&str]) {
     for mv in moves {
@@ -95,7 +95,7 @@ fn piece_values_match_standard_material() {
 
 #[test]
 fn streamed_games_recover_captures_from_san() {
-    use rs_board::domain::Position;
+    use rusty_castle::domain::Position;
 
     let mut position = Position::default();
     for san in ["e4", "d5", "exd5"] {
@@ -115,7 +115,7 @@ fn streamed_games_recover_captures_from_san() {
 
 #[test]
 fn streamed_games_recover_captures_for_both_sides() {
-    use rs_board::domain::Position;
+    use rusty_castle::domain::Position;
 
     let sans = ["e4", "d5", "exd5", "Qxd5", "Nc3", "Qd8"];
     let mut position = Position::default();
@@ -137,7 +137,7 @@ fn streamed_games_recover_captures_for_both_sides() {
 
 #[test]
 fn streamed_tournament_games_with_openings_keep_both_sides_captures() {
-    use rs_board::domain::Position;
+    use rusty_castle::domain::Position;
 
     // 1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.Ng5 d5 5.exd5 Nxd5
     let opening = ["e4", "e5"];

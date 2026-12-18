@@ -3,8 +3,8 @@
 //! Regression: a tournament game must be visible on the board, not played
 //! invisibly in the background.
 
-use rs_board::application::Session;
-use rs_board::domain::Position;
+use rusty_castle::application::Session;
+use rusty_castle::domain::Position;
 
 #[test]
 fn en05_external_position_replaces_the_board() {

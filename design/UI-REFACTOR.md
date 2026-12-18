@@ -1,4 +1,4 @@
-# UI refactor — Chess Studio
+# UI refactor — Rusty Castle
 
 The current window grew by accretion: every feature added a button to one
 sidebar until it held file actions, engine launch, clocks, analysis, comments,

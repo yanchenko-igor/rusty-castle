@@ -85,7 +85,7 @@ pub fn default_path() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("rs-board").join("preferences.conf")
+    base.join("rusty-castle").join("preferences.conf")
 }
 
 fn escape(text: &str) -> String {

@@ -1,6 +1,6 @@
 //! Variation and Revert acceptance seeds (GM-02).
 
-use rs_board::application::Session;
+use rusty_castle::application::Session;
 
 fn session_with_line() -> Session {
     let mut session = Session::default();
@@ -85,7 +85,7 @@ fn gm02_loading_a_game_clears_any_variation() {
     session.inspect_ply(1).expect("inspect");
     session.play_variation_move("c7c5").expect("variation");
 
-    let game = rs_board::adapters::pgn::Game {
+    let game = rusty_castle::adapters::pgn::Game {
         tags: vec![],
         moves: vec!["d4".to_owned()],
         result: None,

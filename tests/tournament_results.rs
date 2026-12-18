@@ -3,11 +3,11 @@
 //! A finished tournament must expose its standings and the moves of every
 //! game, so the games can be reviewed afterwards.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::engine_options::OptionValues;
-use rs_board::application::tournament::{Format, Tournament};
-use rs_board::application::tournament_run::{Outcome, TournamentRun};
-use rs_board::application::tournament_runner::GameSettings;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::engine_options::OptionValues;
+use rusty_castle::application::tournament::{Format, Tournament};
+use rusty_castle::application::tournament_run::{Outcome, TournamentRun};
+use rusty_castle::application::tournament_runner::GameSettings;
 
 fn tournament() -> Tournament {
     Tournament::new(
@@ -82,7 +82,7 @@ fn en05_completed_games_are_replayable() {
 
     let game = &run.completed_games()[0];
     // Replaying the recorded moves must succeed from the standard start.
-    let mut session = rs_board::application::Session::default();
+    let mut session = rusty_castle::application::Session::default();
     for san in &game.moves {
         session
             .play_san_move(san)
@@ -109,7 +109,7 @@ fn en05_standings_are_available_after_the_tournament() {
 
 #[test]
 fn en05_results_survive_a_save_and_load() {
-    use rs_board::adapters::tournament_store::SavedTournament;
+    use rusty_castle::adapters::tournament_store::SavedTournament;
 
     let Some(engine) = find_engine() else {
         eprintln!("skipping: no engine installed");

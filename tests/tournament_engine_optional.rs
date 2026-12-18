@@ -1,10 +1,10 @@
 //! Engine configuration is shared, and all-human tournaments need no engine
 //! (EN-05).
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::tournament::{Format, Tournament};
-use rs_board::application::tournament_run::TournamentRun;
-use rs_board::application::tournament_runner::GameSettings;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::tournament::{Format, Tournament};
+use rusty_castle::application::tournament_run::TournamentRun;
+use rusty_castle::application::tournament_runner::GameSettings;
 
 fn tournament() -> Tournament {
     Tournament::new(
@@ -23,7 +23,7 @@ fn no_engine() -> GameSettings {
         depth: 1,
         max_moves: 20,
         opening: Vec::new(),
-        options: rs_board::application::engine_options::OptionValues::default(),
+        options: rusty_castle::application::engine_options::OptionValues::default(),
     }
 }
 

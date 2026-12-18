@@ -484,7 +484,7 @@ impl Session {
     /// Replaces the session with an imported game.
     pub fn to_game(&self) -> crate::adapters::pgn::Game {
         let mut tags = vec![
-            ("Event".to_owned(), "rs-board".to_owned()),
+            ("Event".to_owned(), "Rusty Castle".to_owned()),
             ("Result".to_owned(), "*".to_owned()),
         ];
         if self.start.fen() != Position::default().fen() {

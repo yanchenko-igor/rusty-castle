@@ -2,10 +2,10 @@
 //!
 //! A tournament can mix humans and engines, and two humans can play each other.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::tournament::{Format, Tournament};
-use rs_board::application::tournament_run::TournamentRun;
-use rs_board::application::tournament_runner::GameSettings;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::tournament::{Format, Tournament};
+use rusty_castle::application::tournament_run::TournamentRun;
+use rusty_castle::application::tournament_runner::GameSettings;
 
 fn tournament() -> Tournament {
     Tournament::new(
@@ -24,12 +24,12 @@ fn settings(engine: &str) -> GameSettings {
         depth: 1,
         max_moves: 100,
         opening: Vec::new(),
-        options: rs_board::application::engine_options::OptionValues::default(),
+        options: rusty_castle::application::engine_options::OptionValues::default(),
     }
 }
 
 fn engine() -> String {
-    let path = std::env::temp_dir().join("rs-board-mixed-engine.sh");
+    let path = std::env::temp_dir().join("rusty-castle-mixed-engine.sh");
     if !path.exists() {
         let script = "#!/bin/sh\nfen=\"\"\nwhile read line; do\n  case \"$line\" in\n    position*) fen=\"$line\" ;;\n    go*)\n      case \"$fen\" in\n        *\" w \"*) echo \"bestmove e2e4\" ;;\n        *\" b \"*) echo \"bestmove e7e5\" ;;\n        *) echo \"bestmove 0000\" ;;\n      esac\n      ;;\n    quit) exit 0 ;;\n  esac\ndone\n";
         std::fs::write(&path, script).expect("write");
@@ -113,7 +113,7 @@ fn en05_human_game_uses_the_standard_start() {
     let position = run.start_next().expect("start").expect("position");
     assert_eq!(
         position.fen(),
-        rs_board::domain::Position::default().fen(),
+        rusty_castle::domain::Position::default().fen(),
         "a game with a human starts from the standard position"
     );
 }
@@ -124,7 +124,7 @@ fn en05_computer_game_varies_the_opening() {
     let position = run.start_next().expect("start").expect("position");
     assert_ne!(
         position.fen(),
-        rs_board::domain::Position::default().fen(),
+        rusty_castle::domain::Position::default().fen(),
         "a computer game starts from a varied opening"
     );
 }

@@ -4,7 +4,7 @@
 //! ending condition. A name in the profile list is a support claim, so every
 //! profile must have a working fixture here.
 
-use rs_board::domain::variants::{PROFILES, VariantPositionState, profile_for};
+use rusty_castle::domain::variants::{PROFILES, VariantPositionState, profile_for};
 use shakmaty::variant::Variant;
 
 #[test]

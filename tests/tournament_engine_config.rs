@@ -3,10 +3,10 @@
 //! Regression: the tournament tab used default settings with empty engine
 //! commands, so every computer game failed after the opening move.
 
-use rs_board::adapters::engines::Protocol;
-use rs_board::application::tournament::{Format, Tournament};
-use rs_board::application::tournament_run::TournamentRun;
-use rs_board::application::tournament_runner::GameSettings;
+use rusty_castle::adapters::engines::Protocol;
+use rusty_castle::application::tournament::{Format, Tournament};
+use rusty_castle::application::tournament_run::TournamentRun;
+use rusty_castle::application::tournament_runner::GameSettings;
 
 fn tournament() -> Tournament {
     Tournament::new(
@@ -48,7 +48,7 @@ fn en05_configured_engine_plays() {
         depth: 1,
         max_moves: 10,
         opening: Vec::new(),
-        options: rs_board::application::engine_options::OptionValues::default(),
+        options: rusty_castle::application::engine_options::OptionValues::default(),
     };
     let mut run = TournamentRun::new(tournament(), settings);
     run.start_next().expect("start");
@@ -58,7 +58,7 @@ fn en05_configured_engine_plays() {
     assert!(
         !matches!(
             outcome,
-            rs_board::application::tournament_run::Outcome::AwaitingHuman
+            rusty_castle::application::tournament_run::Outcome::AwaitingHuman
         ),
         "no humans in this game"
     );
