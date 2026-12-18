@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use rusty_castle::adapters::engine_settings::{EnginePreset, EngineSettings, EngineSettingsStore};
+use rusty_castle::adapters::engine_settings::{
+    EngineDefaults, EnginePreset, EnginePurpose, EngineRole, EngineSettings, EngineSettingsStore,
+};
 use rusty_castle::adapters::preferences::Preferences;
 use rusty_castle::application::engine_options::OptionValues;
 
@@ -141,6 +143,7 @@ fn engine_presets_round_trip_with_a_default() {
     let presets = vec![
         EnginePreset {
             name: "Fast".to_owned(),
+            purpose: EnginePurpose::Analysis,
             settings: EngineSettings {
                 command: "stockfish".to_owned(),
                 depth: 8,
@@ -149,6 +152,7 @@ fn engine_presets_round_trip_with_a_default() {
         },
         EnginePreset {
             name: "Deep".to_owned(),
+            purpose: EnginePurpose::Opponent,
             settings: EngineSettings {
                 command: "lc0 --weights weights.pb.gz".to_owned(),
                 depth: 20,
@@ -156,16 +160,35 @@ fn engine_presets_round_trip_with_a_default() {
             },
         },
     ];
+    let defaults = EngineDefaults {
+        analysis: Some(0),
+        opponent: Some(1),
+    };
     {
         let mut store = EngineSettingsStore::open(&path).expect("open");
-        store.save_presets(&presets, 1).expect("save presets");
+        store
+            .save_presets(&presets, defaults)
+            .expect("save presets");
         // Saving the active engine settings must not erase the presets.
         store.save(&presets[0].settings).expect("save settings");
     }
 
     let reopened = EngineSettingsStore::open(&path).expect("reopen");
     assert_eq!(reopened.presets(), presets);
-    assert_eq!(reopened.default_preset(), Some(1));
+    assert_eq!(reopened.defaults(), defaults);
+    let reopened_presets = reopened.presets();
+    assert_eq!(
+        defaults
+            .preset(&reopened_presets, EngineRole::Analysis)
+            .map(|preset| preset.name.as_str()),
+        Some("Fast")
+    );
+    assert_eq!(
+        defaults
+            .preset(&reopened_presets, EngineRole::Opponent)
+            .map(|preset| preset.name.as_str()),
+        Some("Deep")
+    );
 
     let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
@@ -178,18 +201,26 @@ fn saving_presets_replaces_stale_ones() {
         .save_presets(
             &[EnginePreset {
                 name: "One".to_owned(),
+                purpose: EnginePurpose::Both,
                 settings: EngineSettings::default(),
             }],
-            0,
+            EngineDefaults {
+                analysis: Some(0),
+                opponent: Some(0),
+            },
         )
         .expect("save");
     store
         .save_presets(
             &[EnginePreset {
                 name: "Two".to_owned(),
+                purpose: EnginePurpose::Both,
                 settings: EngineSettings::default(),
             }],
-            5,
+            EngineDefaults {
+                analysis: Some(0),
+                opponent: Some(5),
+            },
         )
         .expect("replace");
 
@@ -197,6 +228,44 @@ fn saving_presets_replaces_stale_ones() {
     let presets = reopened.presets();
     assert_eq!(presets.len(), 1);
     assert_eq!(presets[0].name, "Two");
-    assert_eq!(reopened.default_preset(), Some(0));
+    assert_eq!(
+        reopened.defaults(),
+        EngineDefaults {
+            analysis: Some(0),
+            opponent: None,
+        }
+    );
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn legacy_single_default_becomes_both_role_defaults() {
+    let path = temp_path("legacy-default");
+    let mut preferences = Preferences::default();
+    preferences.set("engine.presets.count", "2");
+    preferences.set("engine.presets.default", "1");
+    preferences.set("engine.preset.0.name", "First");
+    preferences.set("engine.preset.0.command", "engine-a");
+    preferences.set("engine.preset.1.name", "Second");
+    preferences.set("engine.preset.1.command", "engine-b");
+    preferences.save(&path).expect("save legacy preferences");
+
+    let store = EngineSettingsStore::open(&path).expect("open");
+    let presets = store.presets();
+    assert_eq!(presets.len(), 2);
+    assert!(
+        presets
+            .iter()
+            .all(|preset| preset.purpose == EnginePurpose::Both),
+        "presets without a purpose key should serve both roles"
+    );
+    assert_eq!(
+        store.defaults(),
+        EngineDefaults {
+            analysis: Some(1),
+            opponent: Some(1),
+        }
+    );
+
     let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }

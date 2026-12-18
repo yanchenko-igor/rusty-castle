@@ -82,7 +82,7 @@ build.
 - Training mode: guess the move with navigation disabled
 - Play setup: human or computer opponent, White/Black/Random side with a flipped board, and bullet/blitz/rapid/daily time-control presets; Start game launches the engine and clock
 - Clocks: incremental and per-move, stopping on game end
-- Engine presets: named UCI configurations with a persisted default and an in-place handshake test; selecting a preset reads its options automatically, and the Engines screen works without the board
+- Engine presets: named UCI configurations with separate defaults for analysis and computer opponents, an in-place handshake test, and automatic option discovery; the Engines screen works without the board
 - Engine command, depth, and UCI option values persisted across sessions
 - Game history, moves, and reviews stored in a local SQLite database; PGN import/export preserved
 - Board coordinates and single-instance application

@@ -16,6 +16,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, DrawingArea, ListBox, Orientation, ScrolledWindow};
 
+use crate::adapters::engine_settings::{EngineDefaults, EnginePreset, EnginePurpose, EngineRole};
 use crate::adapters::engines::Protocol;
 use crate::application::Session;
 use crate::application::clock::TimeControl;
@@ -481,9 +482,11 @@ struct App {
     /// Where the engine configuration above is persisted.
     engine_settings: Rc<RefCell<crate::adapters::engine_settings::EngineSettingsStore>>,
     /// Named engine configurations for quick switching.
-    engine_presets: Rc<RefCell<Vec<crate::adapters::engine_settings::EnginePreset>>>,
-    /// The preset used by default.
-    default_preset: Rc<std::cell::Cell<usize>>,
+    engine_presets: Rc<RefCell<Vec<EnginePreset>>>,
+    /// The preset currently open in the editor.
+    selected_preset: Rc<std::cell::Cell<usize>>,
+    /// The default preset for analysis and for computer opponents.
+    engine_defaults: Rc<std::cell::Cell<EngineDefaults>>,
     /// The engine options advertised for the active command.
     engine_available: Rc<RefCell<Option<(String, crate::application::engine_options::OptionSet)>>>,
     /// The tournament Run button, re-enabled when a game ends.
@@ -521,6 +524,27 @@ struct App {
     window: ApplicationWindow,
 }
 
+/// Keeps each role's default on a preset that is enabled for it.
+fn normalized_defaults(presets: &[EnginePreset], defaults: EngineDefaults) -> EngineDefaults {
+    let pick = |current: Option<usize>, role: EngineRole| {
+        current
+            .filter(|index| {
+                presets
+                    .get(*index)
+                    .is_some_and(|preset| preset.purpose.includes(role))
+            })
+            .or_else(|| {
+                presets
+                    .iter()
+                    .position(|preset| preset.purpose.includes(role))
+            })
+    };
+    EngineDefaults {
+        analysis: pick(defaults.analysis, EngineRole::Analysis),
+        opponent: pick(defaults.opponent, EngineRole::Opponent),
+    }
+}
+
 impl App {
     /// Redraws everything that depends on session state.
     fn refresh(&self) {
@@ -546,34 +570,35 @@ impl App {
         self.board.queue_draw();
     }
 
-    /// Writes the engine configuration to the preferences file.
+    /// Writes the active engine configuration to the preferences file.
     fn save_engine_settings(&self) {
         let settings = crate::adapters::engine_settings::EngineSettings {
             command: self.engine_command.borrow().clone(),
             depth: self.depth.get(),
             options: self.engine_options.borrow().clone(),
         };
-        let index = self.default_preset.get();
+        let index = self.selected_preset.get();
         let mut presets = self.engine_presets.borrow_mut();
         if let Some(preset) = presets.get_mut(index) {
             preset.settings = settings.clone();
         }
+        let defaults = self.engine_defaults.get();
         let mut store = self.engine_settings.borrow_mut();
         let _ = store.save(&settings);
-        let _ = store.save_presets(&presets, index);
+        let _ = store.save_presets(&presets, defaults);
     }
 
-    /// Persists the preset list and default selection.
+    /// Persists the preset list and both default selections.
     fn save_presets(&self) {
         let presets = self.engine_presets.borrow();
-        let index = self.default_preset.get();
+        let defaults = self.engine_defaults.get();
         let _ = self
             .engine_settings
             .borrow_mut()
-            .save_presets(&presets, index);
+            .save_presets(&presets, defaults);
     }
 
-    /// Makes one preset active and applies it to the engine fields.
+    /// Opens one preset in the editor and applies it to the engine fields.
     fn apply_preset(&self, index: usize) {
         let Some(preset) = self.engine_presets.borrow().get(index).cloned() else {
             return;
@@ -581,18 +606,26 @@ impl App {
         *self.engine_command.borrow_mut() = preset.settings.command.clone();
         self.depth.set(preset.settings.depth);
         *self.engine_options.borrow_mut() = preset.settings.options.clone();
-        self.default_preset.set(index);
-        self.stop_engine();
+        self.selected_preset.set(index);
         self.save_engine_settings();
     }
 
     fn add_preset(&self) {
         let mut presets = self.engine_presets.borrow_mut();
         let index = presets.len();
-        presets.push(crate::adapters::engine_settings::EnginePreset {
+        presets.push(EnginePreset {
             name: format!("Engine {}", index + 1),
+            purpose: EnginePurpose::Both,
             settings: crate::adapters::engine_settings::EngineSettings::default(),
         });
+        let mut defaults = self.engine_defaults.get();
+        for role in [EngineRole::Analysis, EngineRole::Opponent] {
+            if defaults.for_role(role).is_none() {
+                defaults.set_role(role, Some(index));
+            }
+        }
+        self.engine_defaults
+            .set(normalized_defaults(&presets, defaults));
         drop(presets);
         self.apply_preset(index);
     }
@@ -603,23 +636,93 @@ impl App {
             return;
         }
         presets.remove(index);
+        let mut defaults = self.engine_defaults.get();
+        for role in [EngineRole::Analysis, EngineRole::Opponent] {
+            let current = defaults.for_role(role);
+            defaults.set_role(
+                role,
+                current.and_then(|current| {
+                    if current == index {
+                        None
+                    } else if current > index {
+                        Some(current - 1)
+                    } else {
+                        Some(current)
+                    }
+                }),
+            );
+        }
+        let defaults = normalized_defaults(&presets, defaults);
+        let selected = self.selected_preset.get();
         let next = if presets.is_empty() {
             0
+        } else if selected > index {
+            selected - 1
         } else {
-            index.min(presets.len() - 1)
+            selected.min(presets.len() - 1)
         };
         drop(presets);
+        self.engine_defaults.set(defaults);
         if self.engine_presets.borrow().is_empty() {
             *self.engine_command.borrow_mut() = String::new();
             self.depth.set(4);
             *self.engine_options.borrow_mut() =
                 crate::application::engine_options::OptionValues::default();
-            self.default_preset.set(0);
+            self.selected_preset.set(0);
             self.stop_engine();
             self.save_engine_settings();
         } else {
             self.apply_preset(next);
         }
+    }
+
+    /// Changes what a preset may be used for and repairs its defaults.
+    fn set_preset_purpose(&self, index: usize, purpose: EnginePurpose) {
+        let mut presets = self.engine_presets.borrow_mut();
+        let Some(preset) = presets.get_mut(index) else {
+            return;
+        };
+        let before = self.engine_defaults.get();
+        preset.purpose = purpose;
+        let mut defaults = before;
+        for role in [EngineRole::Analysis, EngineRole::Opponent] {
+            if purpose.includes(role) && before.for_role(role).is_none() {
+                defaults.set_role(role, Some(index));
+            }
+        }
+        let defaults = normalized_defaults(&presets, defaults);
+        drop(presets);
+        self.engine_defaults.set(defaults);
+        self.save_presets();
+    }
+
+    /// Makes the selected preset the default for one role.
+    fn set_default_for(&self, role: EngineRole) {
+        let index = self.selected_preset.get();
+        let eligible = self
+            .engine_presets
+            .borrow()
+            .get(index)
+            .is_some_and(|preset| preset.purpose.includes(role));
+        if !eligible {
+            return;
+        }
+        let mut defaults = self.engine_defaults.get();
+        defaults.set_role(role, Some(index));
+        self.engine_defaults.set(defaults);
+        self.save_presets();
+    }
+
+    /// The settings of the default preset for a role.
+    fn settings_for_role(
+        &self,
+        role: EngineRole,
+    ) -> Option<crate::adapters::engine_settings::EngineSettings> {
+        let presets = self.engine_presets.borrow();
+        self.engine_defaults
+            .get()
+            .preset(&presets, role)
+            .map(|preset| preset.settings.clone())
     }
 
     /// Persists the last used play time control.
@@ -709,7 +812,7 @@ impl App {
         // Launch (or stop) the engine before touching the game, so an invalid
         // configuration does not leave a running clock behind.
         if opponent_computer {
-            if let Err(error) = self.start_engine() {
+            if let Err(error) = self.start_engine_for(EngineRole::Opponent) {
                 self.status.set_text(&format!("engine: {error}"));
                 return;
             }
@@ -764,20 +867,29 @@ impl App {
         }
     }
 
-    /// Starts the configured engine if it is not already running.
-    fn ensure_engine(&self) -> Result<(), String> {
+    /// Starts the default engine for a role if it is not already running.
+    ///
+    /// A running engine is reused so that analyzing a position during a game
+    /// cannot stop the opponent engine. New sessions pick the role's default.
+    fn ensure_engine(&self, role: EngineRole) -> Result<(), String> {
         if self.engine.borrow().is_some() {
             Ok(())
         } else {
-            self.start_engine()
+            self.start_engine_for(role)
         }
     }
 
-    /// Launches the configured engine for a computer opponent.
-    fn start_engine(&self) -> Result<(), String> {
-        let command = self.engine_command.borrow().clone();
+    /// Launches the default engine for a role.
+    fn start_engine_for(&self, role: EngineRole) -> Result<(), String> {
+        let settings = self.settings_for_role(role).ok_or_else(|| {
+            format!(
+                "configure a default {} engine on the Engines page first",
+                role.label()
+            )
+        })?;
+        let command = settings.command.clone();
         if command.trim().is_empty() {
-            return Err("configure an engine on the Engines page first".to_owned());
+            return Err("configure an engine command on the Engines page first".to_owned());
         }
         let mut parts = command.split_whitespace();
         let Some(binary) = parts.next() else {
@@ -786,8 +898,8 @@ impl App {
         let args: Vec<&str> = parts.collect();
         let mut session = EngineSession::launch(binary, &args, Protocol::Uci)
             .map_err(|error| format!("{error}"))?;
-        session.set_depth(self.depth.get());
-        session.set_options(self.engine_options.borrow().clone());
+        session.set_depth(settings.depth);
+        session.set_options(settings.options);
         let available = session.read_options();
         if let Err(error) = session.apply_options(&available) {
             let _ = session.shutdown();
@@ -1044,21 +1156,31 @@ fn build_ui(app: &Application) {
     if engine_presets.is_empty() {
         let settings = engine_store.settings();
         if !settings.command.trim().is_empty() {
-            engine_presets.push(crate::adapters::engine_settings::EnginePreset {
+            engine_presets.push(EnginePreset {
                 name: preset_name(&settings.command),
+                purpose: EnginePurpose::Both,
                 settings,
             });
-            let _ = engine_store.save_presets(&engine_presets, 0);
         }
     }
-    let default_preset = engine_store.default_preset().unwrap_or(0);
-    let default_preset = if engine_presets.is_empty() {
+    let mut engine_defaults = normalized_defaults(&engine_presets, engine_store.defaults());
+    if !engine_presets.is_empty() {
+        let _ = engine_store.save_presets(&engine_presets, engine_defaults);
+    }
+    let selected_preset = if engine_presets.is_empty() {
         0
     } else {
-        default_preset.min(engine_presets.len() - 1)
+        engine_defaults
+            .analysis
+            .or(engine_defaults.opponent)
+            .unwrap_or(0)
+            .min(engine_presets.len() - 1)
     };
+    if engine_presets.is_empty() {
+        engine_defaults = EngineDefaults::default();
+    }
     let engine_settings = engine_presets
-        .get(default_preset)
+        .get(selected_preset)
         .map(|preset| preset.settings.clone())
         .unwrap_or_else(|| engine_store.settings());
     let saved_time_control = engine_store
@@ -1082,7 +1204,8 @@ fn build_ui(app: &Application) {
         engine_options: Rc::new(RefCell::new(engine_settings.options.clone())),
         engine_settings: Rc::new(RefCell::new(engine_store)),
         engine_presets: Rc::new(RefCell::new(engine_presets)),
-        default_preset: Rc::new(std::cell::Cell::new(default_preset)),
+        selected_preset: Rc::new(std::cell::Cell::new(selected_preset)),
+        engine_defaults: Rc::new(std::cell::Cell::new(engine_defaults)),
         engine_available: Rc::new(RefCell::new(None)),
         run_button: run_button.clone(),
         results: results.clone(),
@@ -1254,7 +1377,7 @@ fn build_ui(app: &Application) {
                 mode_hint.set_text(match name {
                     "play" => "Board, clocks, and opponents",
                     "analyze" => "Engine review and game history",
-                    _ => "Engine presets and the default engine",
+                    _ => "Engine presets, purposes, and role defaults",
                 });
                 if name == "engines" {
                     content_stack.set_visible_child_name("engines");
@@ -1389,7 +1512,7 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
     computer.add_css_class("segment");
     computer.set_hexpand(true);
     computer.set_tooltip_text(Some(
-        "Uses the engine configured on the Engines page when the game starts.",
+        "Uses the opponent default engine from the Engines page when the game starts.",
     ));
     computer.set_group(Some(&human));
     if app.opponent_computer.get() {
@@ -1795,9 +1918,13 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
         let status = app.status.clone();
         let review_view = review_view.clone();
         review_button.connect_clicked(move |button| {
-            let command = app.engine_command.borrow().clone();
+            let Some(settings) = app.settings_for_role(EngineRole::Analysis) else {
+                status.set_text("configure a default analysis engine on the Engines page first");
+                return;
+            };
+            let command = settings.command;
             if command.trim().is_empty() {
-                status.set_text("configure an engine on the Engines page first");
+                status.set_text("configure an engine command on the Engines page first");
                 return;
             }
             // A review starts from the beginning of the game, so the whole move
@@ -1831,8 +1958,8 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             status.set_text("reviewing the game…");
 
             let (sender, receiver) = std::sync::mpsc::channel();
-            let depth = app.depth.get();
-            let options = app.engine_options.borrow().clone();
+            let depth = settings.depth;
+            let options = settings.options;
             std::thread::spawn(move || {
                 let result = crate::application::reviewer::review_line(
                     &command,
@@ -1942,7 +2069,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
         let engine = app.engine.clone();
         let status = app.status.clone();
         analyse_button.connect_clicked(move |_| {
-            if let Err(error) = app.ensure_engine() {
+            if let Err(error) = app.ensure_engine(EngineRole::Analysis) {
                 status.set_text(&format!("engine: {error}"));
                 return;
             }
@@ -2032,7 +2159,7 @@ fn build_engines_screen(app: &Rc<App>) -> gtk::Box {
     left.append(&section_label("ENGINE PRESETS"));
 
     let note = gtk::Label::new(Some(
-        "Click a preset to make it the default for games and analysis.",
+        "Click a preset to edit it; purpose and defaults are set on the right.",
     ));
     note.set_xalign(0.0);
     note.set_wrap(true);
@@ -2149,7 +2276,8 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         screen.list.remove(&child);
     }
     let presets = app.engine_presets.borrow().clone();
-    let default = app.default_preset.get();
+    let selected = app.selected_preset.get();
+    let defaults = app.engine_defaults.get();
     if presets.is_empty() {
         let empty = gtk::Label::new(Some("No engine presets yet. Add one to get started."));
         empty.set_xalign(0.0);
@@ -2162,10 +2290,10 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
     for (index, preset) in presets.iter().enumerate() {
         let card = gtk::Button::new();
         card.add_css_class("preset-card");
-        if index == default {
+        if index == selected {
             card.add_css_class("preset-active");
         }
-        card.set_tooltip_text(Some("Make this the default engine preset"));
+        card.set_tooltip_text(Some("Open this preset in the editor"));
 
         let content = gtk::Box::new(Orientation::Vertical, 4);
         let name = gtk::Label::new(Some(&preset.name));
@@ -2184,15 +2312,21 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         command.add_css_class("monospace");
         command.add_css_class("dim-label");
 
-        let footer = gtk::Box::new(Orientation::Horizontal, 6);
-        let status = gtk::Label::new(Some(if index == default {
-            "DEFAULT"
-        } else {
-            "Click to use"
-        }));
+        let role = gtk::Label::new(Some(&preset.purpose.label().to_uppercase()));
+        role.add_css_class("eyebrow");
+
+        let default_for_analysis = defaults.analysis == Some(index);
+        let default_for_opponent = defaults.opponent == Some(index);
+        let default_text = match (default_for_analysis, default_for_opponent) {
+            (true, true) => "DEFAULT",
+            (true, false) => "ANALYSIS DEFAULT",
+            (false, true) => "OPPONENT DEFAULT",
+            (false, false) => "Click to edit",
+        };
+        let status = gtk::Label::new(Some(default_text));
         status.set_xalign(0.0);
         status.set_hexpand(true);
-        if index == default {
+        if default_for_analysis || default_for_opponent {
             status.add_css_class("eyebrow");
         } else {
             status.add_css_class("dim-label");
@@ -2200,6 +2334,8 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         let depth = gtk::Label::new(Some(&format!("depth {}", preset.settings.depth)));
         depth.add_css_class("monospace");
         depth.add_css_class("dim-label");
+        let footer = gtk::Box::new(Orientation::Horizontal, 6);
+        footer.append(&role);
         footer.append(&status);
         footer.append(&depth);
 
@@ -2224,7 +2360,7 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         screen.detail.remove(&child);
     }
     let presets = app.engine_presets.borrow().clone();
-    let index = app.default_preset.get();
+    let index = app.selected_preset.get();
     let Some(preset) = presets.get(index).cloned() else {
         let empty = gtk::Label::new(Some(
             "Add an engine preset, or select one on the left, to configure it here.",
@@ -2293,6 +2429,96 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
             probe_engine_options(&app, &screen);
         });
     }
+
+    // Purpose.
+    screen.detail.append(&section_label("PURPOSE"));
+    let purpose_row = gtk::Box::new(Orientation::Horizontal, 6);
+    purpose_row.add_css_class("segmented");
+    let purpose_analysis = gtk::ToggleButton::with_label("Analysis");
+    let purpose_opponent = gtk::ToggleButton::with_label("Opponent");
+    let purpose_both = gtk::ToggleButton::with_label("Both");
+    for button in [&purpose_analysis, &purpose_opponent, &purpose_both] {
+        button.add_css_class("segment");
+        button.set_hexpand(true);
+    }
+    purpose_analysis.set_group(Some(&purpose_both));
+    purpose_opponent.set_group(Some(&purpose_both));
+    purpose_analysis.set_active(preset.purpose == EnginePurpose::Analysis);
+    purpose_opponent.set_active(preset.purpose == EnginePurpose::Opponent);
+    purpose_both.set_active(preset.purpose == EnginePurpose::Both);
+    for (button, purpose) in [
+        (purpose_analysis, EnginePurpose::Analysis),
+        (purpose_opponent, EnginePurpose::Opponent),
+        (purpose_both, EnginePurpose::Both),
+    ] {
+        purpose_row.append(&button);
+        let app = app.clone();
+        let screen = screen.clone();
+        button.connect_toggled(move |button| {
+            if !button.is_active() {
+                return;
+            }
+            app.set_preset_purpose(index, purpose);
+            schedule_engine_refresh(&app, &screen);
+        });
+    }
+    screen.detail.append(&purpose_row);
+
+    // Defaults for each role.
+    screen.detail.append(&section_label("DEFAULTS"));
+    let defaults = app.engine_defaults.get();
+    let defaults_row = gtk::Box::new(Orientation::Horizontal, 6);
+    let analysis_default = gtk::Button::with_label(if defaults.analysis == Some(index) {
+        "Analysis default ✓"
+    } else {
+        "Set analysis default"
+    });
+    analysis_default.set_sensitive(
+        preset.purpose.includes(EngineRole::Analysis) && defaults.analysis != Some(index),
+    );
+    if !preset.purpose.includes(EngineRole::Analysis) {
+        analysis_default.set_tooltip_text(Some("Enable the Analysis purpose first"));
+    }
+    let opponent_default = gtk::Button::with_label(if defaults.opponent == Some(index) {
+        "Opponent default ✓"
+    } else {
+        "Set opponent default"
+    });
+    opponent_default.set_sensitive(
+        preset.purpose.includes(EngineRole::Opponent) && defaults.opponent != Some(index),
+    );
+    if !preset.purpose.includes(EngineRole::Opponent) {
+        opponent_default.set_tooltip_text(Some("Enable the Opponent purpose first"));
+    }
+    defaults_row.append(&analysis_default);
+    defaults_row.append(&opponent_default);
+    screen.detail.append(&defaults_row);
+    for (button, role) in [
+        (analysis_default, EngineRole::Analysis),
+        (opponent_default, EngineRole::Opponent),
+    ] {
+        let app = app.clone();
+        let screen = screen.clone();
+        button.connect_clicked(move |_| {
+            app.set_default_for(role);
+            schedule_engine_refresh(&app, &screen);
+        });
+    }
+    let default_name = |index: Option<usize>| {
+        index
+            .and_then(|index| presets.get(index))
+            .map(|preset| preset.name.clone())
+            .unwrap_or_else(|| "not set".to_owned())
+    };
+    let defaults_summary = gtk::Label::new(Some(&format!(
+        "Analysis: {}   ·   Opponent: {}",
+        default_name(defaults.analysis),
+        default_name(defaults.opponent)
+    )));
+    defaults_summary.set_xalign(0.0);
+    defaults_summary.set_wrap(true);
+    defaults_summary.add_css_class("dim-label");
+    screen.detail.append(&defaults_summary);
 
     // Engine verification.
     let test_row = gtk::Box::new(Orientation::Horizontal, 8);
@@ -2417,7 +2643,7 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
     }
 
     let note = gtk::Label::new(Some(
-        "Engines start automatically when a game or an analysis needs one.",
+        "Games use the opponent default; analysis uses the analysis default. Both start automatically when needed.",
     ));
     note.set_xalign(0.0);
     note.set_wrap(true);

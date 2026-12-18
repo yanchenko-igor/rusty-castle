@@ -23,6 +23,8 @@ pub const TIME_CONTROL_KEY: &str = "play.time_control";
 /// Preference keys for engine presets.
 const PRESETS_COUNT_KEY: &str = "engine.presets.count";
 const PRESET_DEFAULT_KEY: &str = "engine.presets.default";
+const PRESET_DEFAULT_ANALYSIS_KEY: &str = "engine.presets.default.analysis";
+const PRESET_DEFAULT_OPPONENT_KEY: &str = "engine.presets.default.opponent";
 const PRESET_PREFIX: &str = "engine.preset.";
 
 /// The engine configuration that survives restarts.
@@ -43,10 +45,102 @@ impl Default for EngineSettings {
     }
 }
 
+/// The purposes an engine preset can be used for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineRole {
+    Analysis,
+    Opponent,
+}
+
+impl EngineRole {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Analysis => "analysis",
+            Self::Opponent => "opponent",
+        }
+    }
+}
+
+/// The purposes a preset is enabled for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EnginePurpose {
+    Analysis,
+    Opponent,
+    #[default]
+    Both,
+}
+
+impl EnginePurpose {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Analysis => "Analysis",
+            Self::Opponent => "Opponent",
+            Self::Both => "Both",
+        }
+    }
+
+    pub fn includes(self, role: EngineRole) -> bool {
+        matches!(
+            (self, role),
+            (Self::Both, _)
+                | (Self::Analysis, EngineRole::Analysis)
+                | (Self::Opponent, EngineRole::Opponent)
+        )
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Analysis => "analysis",
+            Self::Opponent => "opponent",
+            Self::Both => "both",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "analysis" => Self::Analysis,
+            "opponent" => Self::Opponent,
+            _ => Self::Both,
+        }
+    }
+}
+
+/// The default preset for each engine role.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EngineDefaults {
+    pub analysis: Option<usize>,
+    pub opponent: Option<usize>,
+}
+
+impl EngineDefaults {
+    pub fn for_role(self, role: EngineRole) -> Option<usize> {
+        match role {
+            EngineRole::Analysis => self.analysis,
+            EngineRole::Opponent => self.opponent,
+        }
+    }
+
+    pub fn set_role(&mut self, role: EngineRole, index: Option<usize>) {
+        match role {
+            EngineRole::Analysis => self.analysis = index,
+            EngineRole::Opponent => self.opponent = index,
+        }
+    }
+
+    /// The default preset for a role, if it is still enabled for that role.
+    pub fn preset(self, presets: &[EnginePreset], role: EngineRole) -> Option<&EnginePreset> {
+        let index = self.for_role(role)?;
+        presets
+            .get(index)
+            .filter(|preset| preset.purpose.includes(role))
+    }
+}
+
 /// One named engine configuration in the preset list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnginePreset {
     pub name: String,
+    pub purpose: EnginePurpose,
     pub settings: EngineSettings,
 }
 
@@ -120,6 +214,11 @@ impl EngineSettingsStore {
                 .get(&format!("{base}name"))
                 .unwrap_or("Engine")
                 .to_owned();
+            let purpose = self
+                .preferences
+                .get(&format!("{base}purpose"))
+                .map(EnginePurpose::parse)
+                .unwrap_or_default();
             let command = self
                 .preferences
                 .get(&format!("{base}command"))
@@ -140,6 +239,7 @@ impl EngineSettingsStore {
             }
             presets.push(EnginePreset {
                 name,
+                purpose,
                 settings: EngineSettings {
                     command,
                     depth,
@@ -150,15 +250,31 @@ impl EngineSettingsStore {
         presets
     }
 
-    /// The index of the default preset, if one was saved.
-    pub fn default_preset(&self) -> Option<usize> {
-        self.preferences
+    /// The saved default preset for each role.
+    ///
+    /// The old single default is used as a fallback so existing installations
+    /// keep working after the split into analysis and opponent defaults.
+    pub fn defaults(&self) -> EngineDefaults {
+        let legacy = self
+            .preferences
             .get(PRESET_DEFAULT_KEY)
-            .and_then(|value| value.parse().ok())
+            .and_then(|value| value.parse().ok());
+        let read = |key: &str| match self.preferences.get(key) {
+            Some(value) => value.parse().ok(),
+            None => legacy,
+        };
+        EngineDefaults {
+            analysis: read(PRESET_DEFAULT_ANALYSIS_KEY),
+            opponent: read(PRESET_DEFAULT_OPPONENT_KEY),
+        }
     }
 
-    /// Replaces the preset list and the default selection.
-    pub fn save_presets(&mut self, presets: &[EnginePreset], default: usize) -> Result<(), Error> {
+    /// Replaces the preset list and the default selections.
+    pub fn save_presets(
+        &mut self,
+        presets: &[EnginePreset],
+        defaults: EngineDefaults,
+    ) -> Result<(), Error> {
         let stale: Vec<String> = self
             .preferences
             .iter()
@@ -170,16 +286,36 @@ impl EngineSettingsStore {
         }
         self.preferences
             .set(PRESETS_COUNT_KEY, &presets.len().to_string());
-        let default = if presets.is_empty() {
-            0
-        } else {
-            default.min(presets.len() - 1)
+        let valid = |index: Option<usize>, role: EngineRole| {
+            index.filter(|index| {
+                presets
+                    .get(*index)
+                    .is_some_and(|preset| preset.purpose.includes(role))
+            })
         };
-        self.preferences
-            .set(PRESET_DEFAULT_KEY, &default.to_string());
+        let analysis = valid(defaults.analysis, EngineRole::Analysis);
+        let opponent = valid(defaults.opponent, EngineRole::Opponent);
+        self.preferences.set(
+            PRESET_DEFAULT_ANALYSIS_KEY,
+            &analysis.map(|index| index.to_string()).unwrap_or_default(),
+        );
+        self.preferences.set(
+            PRESET_DEFAULT_OPPONENT_KEY,
+            &opponent.map(|index| index.to_string()).unwrap_or_default(),
+        );
+        // Keep the legacy key useful for older builds and migrations.
+        self.preferences.set(
+            PRESET_DEFAULT_KEY,
+            &opponent
+                .or(analysis)
+                .map(|index| index.to_string())
+                .unwrap_or_default(),
+        );
         for (index, preset) in presets.iter().enumerate() {
             let base = format!("{PRESET_PREFIX}{index}.");
             self.preferences.set(&format!("{base}name"), &preset.name);
+            self.preferences
+                .set(&format!("{base}purpose"), preset.purpose.key());
             self.preferences
                 .set(&format!("{base}command"), &preset.settings.command);
             self.preferences.set(
