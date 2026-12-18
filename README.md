@@ -47,6 +47,7 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Window preferences persisted across sessions
 - Game history, moves, and reviews stored in a local SQLite database; PGN import/export preserved
 - Board coordinates and single-instance application
+- Cburnett vector pieces for both colours, including detail lines and eyes
 
 ### Not yet implemented
 
@@ -54,7 +55,6 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Opening books and EPD suites
 - Variants, tournaments, ICS
 - Drag-and-drop input
-- Piece geometry for rooks and bishops is approximate
 
 See [PLAN.md](PLAN.md) for staged delivery.
 

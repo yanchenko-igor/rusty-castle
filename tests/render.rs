@@ -177,3 +177,71 @@ fn every_grade_draws_a_visible_mark() {
         );
     }
 }
+
+#[test]
+fn renders_every_piece_with_visible_geometry() {
+    use rs_board::presentation::pieces::draw_piece;
+
+    let letters = ['p', 'r', 'n', 'b', 'q', 'k'];
+    let cell = 96;
+    let width = cell * letters.len() as i32;
+    let height = cell * 2;
+    let mut surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, width, height)
+        .expect("surface");
+    {
+        let cr = gtk4::cairo::Context::new(&surface).expect("context");
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        cr.paint().expect("paint");
+        for (column, letter) in letters.iter().enumerate() {
+            for (row, white) in [true, false].iter().enumerate() {
+                draw_piece(
+                    &cr,
+                    *letter,
+                    *white,
+                    (column as i32 * cell) as f64,
+                    (row as i32 * cell) as f64,
+                    cell as f64,
+                );
+            }
+        }
+    }
+    surface.flush();
+
+    // Every piece must leave dark pixels behind: a missing or unparsed path
+    // would render as an empty square.
+    let stride = surface.stride() as usize;
+    let data = surface.data().expect("surface data");
+    for (column, letter) in letters.iter().enumerate() {
+        for (row, white) in [true, false].iter().enumerate() {
+            let mut dark = 0;
+            let x0 = column * cell as usize;
+            let y0 = row * cell as usize;
+            for y in y0..y0 + cell as usize {
+                for x in x0..x0 + cell as usize {
+                    let offset = y * stride + x * 4;
+                    let word = u32::from_ne_bytes([
+                        data[offset],
+                        data[offset + 1],
+                        data[offset + 2],
+                        data[offset + 3],
+                    ]);
+                    let (r, g, b) = ((word >> 16) & 0xff, (word >> 8) & 0xff, word & 0xff);
+                    if r < 100 && g < 100 && b < 100 {
+                        dark += 1;
+                    }
+                }
+            }
+            assert!(
+                dark > 100,
+                "{letter} ({}) rendered almost nothing: {dark} dark pixels",
+                if *white { "white" } else { "black" }
+            );
+        }
+    }
+    drop(data);
+
+    let path = std::env::temp_dir().join("rs-board-pieces.png");
+    let mut file = std::fs::File::create(&path).expect("create png");
+    surface.write_to_png(&mut file).expect("write png");
+    println!("wrote {}", path.display());
+}
