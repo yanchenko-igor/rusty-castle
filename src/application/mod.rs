@@ -254,6 +254,32 @@ impl Session {
         }
     }
 
+    /// Starts a Chess960 game from a Sharnagl index.
+    pub fn new_chess960_game(&mut self, index: u32) {
+        self.new_game();
+        let position = Position::chess960_start(index);
+        self.start = position.clone();
+        self.accepted = position;
+    }
+
+    /// Starts a game from a selected variant profile.
+    pub fn new_profile_game(
+        &mut self,
+        profile: crate::domain::variants::VariantProfile,
+        chess960_index: u32,
+    ) {
+        if profile.chess960 {
+            self.new_chess960_game(chess960_index);
+        } else {
+            self.new_variant_game(profile.variant);
+        }
+    }
+
+    /// Whether the active game uses Chess960 rules.
+    pub fn is_chess960(&self) -> bool {
+        self.variant.is_none() && self.accepted.is_chess960()
+    }
+
     /// The active variant, when one is being played.
     pub fn variant(&self) -> Option<&crate::domain::variants::VariantPositionState> {
         self.variant.as_ref()

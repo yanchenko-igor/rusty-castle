@@ -60,9 +60,16 @@ fn gm04_new_game_clears_the_variant() {
 fn gm04_restart_in_every_variant_keeps_its_identity() {
     for profile in rusty_castle::domain::variants::PROFILES {
         let mut session = Session::default();
-        session.new_variant_game(profile.variant);
+        session.new_profile_game(*profile, 0);
         session.restart();
 
+        if profile.chess960 {
+            assert!(
+                session.is_chess960(),
+                "Chess960 lost its identity on restart"
+            );
+            continue;
+        }
         match session.variant() {
             Some(variant) => assert_eq!(
                 variant.variant, profile.variant,

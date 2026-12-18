@@ -97,3 +97,34 @@ fn en01_depth_is_configurable() {
 
     session.shutdown().expect("shutdown");
 }
+
+#[test]
+fn en01_a_chess960_position_can_be_played_by_an_engine() {
+    let Some(engine) = find_engine() else {
+        eprintln!("skipping: no engine installed");
+        return;
+    };
+    let position = rusty_castle::domain::Position::chess960_start(0);
+    let mut session = EngineSession::launch(&engine, &[], Protocol::Uci).expect("launch");
+    let options = session.read_options();
+    session.set_option("UCI_Chess960", "true");
+    session
+        .apply_options(&options)
+        .expect("enable Chess960 in the engine");
+    session.request_move(&position).expect("request move");
+
+    let mut found = None;
+    for _ in 0..500 {
+        if let Some(result) = session.poll_move() {
+            found = Some(result);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mv = found.expect("engine move").expect("legal engine move");
+    assert!(
+        position.play_uci(&mv).is_ok(),
+        "engine returned an illegal Chess960 move: {mv}"
+    );
+    session.shutdown().expect("shutdown");
+}

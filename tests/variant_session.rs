@@ -70,3 +70,24 @@ fn gm04_crazyhouse_drop_through_the_session() {
         "white should hold a captured piece: {pockets:?}"
     );
 }
+
+#[test]
+fn gm04_chess960_profile_starts_a_chess960_game() {
+    let profile =
+        rusty_castle::domain::variants::profile_for("chess960").expect("Chess960 profile");
+    let mut session = Session::default();
+    session.new_profile_game(*profile, 0);
+
+    assert!(session.is_chess960());
+    assert!(session.start_fen().is_some());
+    assert_ne!(
+        session.accepted_position().fen(),
+        Session::default().accepted_position().fen()
+    );
+
+    session.play_coordinate_move("e2e4").expect("e4");
+    assert!(session.is_chess960(), "Chess960 persists after a move");
+
+    session.new_game();
+    assert!(!session.is_chess960(), "New returns to standard chess");
+}

@@ -439,6 +439,15 @@ enum SideChoice {
     Random,
 }
 
+/// A random Chess960 start index, chosen once per new game.
+fn chess960_index() -> u32 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.subsec_nanos())
+        .unwrap_or_default();
+    nanos % 960
+}
+
 impl SideChoice {
     fn resolve(self) -> crate::application::clock::Side {
         use crate::application::clock::Side;
@@ -508,6 +517,8 @@ struct App {
     engine_defaults: Rc<std::cell::Cell<EngineDefaults>>,
     /// The engine options advertised for the active command.
     engine_available: Rc<RefCell<Option<(String, crate::application::engine_options::OptionSet)>>>,
+    /// Whether the running engine was started with Chess960 enabled.
+    engine_chess960: Rc<std::cell::Cell<Option<bool>>>,
     /// The tournament Run button, re-enabled when a game ends.
     run_button: gtk::Button,
     /// Standings and finished games, shown after each game.
@@ -827,11 +838,16 @@ impl App {
         let opponent_computer = self.opponent_computer.get();
         let control = self.time_control.get();
         let human_side = self.side_choice.get().resolve();
+        let profile = crate::domain::variants::PROFILES
+            .get(self.variant_index.get())
+            .copied()
+            .unwrap_or(crate::domain::variants::PROFILES[0]);
+        let chess960 = profile.chess960;
 
         // Launch (or stop) the engine before touching the game, so an invalid
         // configuration does not leave a running clock behind.
         if opponent_computer {
-            if let Err(error) = self.start_engine_for(EngineRole::Opponent) {
+            if let Err(error) = self.start_engine_for(EngineRole::Opponent, chess960) {
                 self.status.set_text(&format!("engine: {error}"));
                 return;
             }
@@ -846,14 +862,7 @@ impl App {
 
         {
             let mut session = self.session.borrow_mut();
-            let variant = self.variant_index.get();
-            if let Some(profile) = crate::domain::variants::PROFILES.get(variant)
-                && profile.variant != shakmaty::variant::Variant::Chess
-            {
-                session.new_variant_game(profile.variant);
-            } else {
-                session.new_game();
-            }
+            session.new_profile_game(profile, chess960_index());
             session.start_clock(control);
             if let Some(clock) = session.clock_mut() {
                 clock.start();
@@ -876,8 +885,13 @@ impl App {
         } else {
             "human"
         };
+        let engine_note = if opponent_computer && chess960 {
+            " · UCI_Chess960 enabled"
+        } else {
+            ""
+        };
         self.status.set_text(&format!(
-            "game started — you play {side_name} against a {opponent}"
+            "game started — you play {side_name} against a {opponent}{engine_note}"
         ));
 
         // If the computer owns the side to move, let it open the game.
@@ -888,18 +902,18 @@ impl App {
 
     /// Starts the default engine for a role if it is not already running.
     ///
-    /// A running engine is reused so that analyzing a position during a game
-    /// cannot stop the opponent engine. New sessions pick the role's default.
-    fn ensure_engine(&self, role: EngineRole) -> Result<(), String> {
-        if self.engine.borrow().is_some() {
+    /// A running engine is reused only when its Chess960 mode matches; the
+    /// option must change with the game type.
+    fn ensure_engine(&self, role: EngineRole, chess960: bool) -> Result<(), String> {
+        if self.engine.borrow().is_some() && self.engine_chess960.get() == Some(chess960) {
             Ok(())
         } else {
-            self.start_engine_for(role)
+            self.start_engine_for(role, chess960)
         }
     }
 
     /// Launches the default engine for a role.
-    fn start_engine_for(&self, role: EngineRole) -> Result<(), String> {
+    fn start_engine_for(&self, role: EngineRole, chess960: bool) -> Result<(), String> {
         let settings = self.settings_for_role(role).ok_or_else(|| {
             format!(
                 "configure a default {} engine on the Engines page first",
@@ -918,7 +932,9 @@ impl App {
         let mut session = EngineSession::launch(binary, &args, Protocol::Uci)
             .map_err(|error| format!("{error}"))?;
         session.set_depth(settings.depth);
-        session.set_options(settings.options);
+        let mut options = settings.options;
+        options.set("UCI_Chess960", if chess960 { "true" } else { "false" });
+        session.set_options(options);
         let available = session.read_options();
         if let Err(error) = session.apply_options(&available) {
             let _ = session.shutdown();
@@ -928,10 +944,12 @@ impl App {
             let _ = old.shutdown();
         }
         *self.engine.borrow_mut() = Some(session);
+        self.engine_chess960.set(Some(chess960));
         Ok(())
     }
 
     fn stop_engine(&self) {
+        self.engine_chess960.set(None);
         if let Some(engine) = self.engine.borrow_mut().take() {
             let _ = engine.shutdown();
         }
@@ -1226,6 +1244,7 @@ fn build_ui(app: &Application) {
         selected_preset: Rc::new(std::cell::Cell::new(selected_preset)),
         engine_defaults: Rc::new(std::cell::Cell::new(engine_defaults)),
         engine_available: Rc::new(RefCell::new(None)),
+        engine_chess960: Rc::new(std::cell::Cell::new(None)),
         run_button: run_button.clone(),
         results: results.clone(),
         games_list: games_list.clone(),
@@ -1947,6 +1966,9 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                 status.set_text("configure an engine command on the Engines page first");
                 return;
             }
+            let chess960 = app.session.borrow().is_chess960();
+            let mut options = settings.options;
+            options.set("UCI_Chess960", if chess960 { "true" } else { "false" });
             // A review starts from the beginning of the game, so the whole move
             // list can be marked, not just what is left from the current ply.
             let (history, start_fen) = {
@@ -1979,7 +2001,6 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
 
             let (sender, receiver) = std::sync::mpsc::channel();
             let depth = settings.depth;
-            let options = settings.options;
             std::thread::spawn(move || {
                 let result = crate::application::reviewer::review_line(
                     &command,
@@ -2089,7 +2110,8 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
         let engine = app.engine.clone();
         let status = app.status.clone();
         analyse_button.connect_clicked(move |_| {
-            if let Err(error) = app.ensure_engine(EngineRole::Analysis) {
+            let chess960 = session.borrow().is_chess960();
+            if let Err(error) = app.ensure_engine(EngineRole::Analysis, chess960) {
                 status.set_text(&format!("engine: {error}"));
                 return;
             }

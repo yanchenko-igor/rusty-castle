@@ -21,6 +21,8 @@ pub struct VariantProfile {
     pub name: &'static str,
     /// Whether the variant uses pockets and drops.
     pub has_pockets: bool,
+    /// Whether this is Chess960, a standard board with a shuffled setup.
+    pub chess960: bool,
 }
 
 /// Every variant with a complete rule implementation.
@@ -29,48 +31,64 @@ pub const PROFILES: &[VariantProfile] = &[
         variant: Variant::Chess,
         name: "Standard",
         has_pockets: false,
+        chess960: false,
+    },
+    VariantProfile {
+        variant: Variant::Chess,
+        name: "Chess960",
+        has_pockets: false,
+        chess960: true,
     },
     VariantProfile {
         variant: Variant::Atomic,
         name: "Atomic",
         has_pockets: false,
+        chess960: false,
     },
     VariantProfile {
         variant: Variant::Antichess,
         name: "Antichess",
         has_pockets: false,
+        chess960: false,
     },
     VariantProfile {
         variant: Variant::KingOfTheHill,
         name: "King of the Hill",
         has_pockets: false,
+        chess960: false,
     },
     VariantProfile {
         variant: Variant::ThreeCheck,
         name: "Three-check",
         has_pockets: false,
+        chess960: false,
     },
     VariantProfile {
         variant: Variant::Crazyhouse,
         name: "Crazyhouse",
         has_pockets: true,
+        chess960: false,
     },
     VariantProfile {
         variant: Variant::RacingKings,
         name: "Racing Kings",
         has_pockets: false,
+        chess960: false,
     },
     VariantProfile {
         variant: Variant::Horde,
         name: "Horde",
         has_pockets: false,
+        chess960: false,
     },
 ];
 
-/// Looks up a profile by its UCI variant name.
+/// Looks up a profile by its UCI variant name or display name.
 pub fn profile_for(name: &str) -> Option<&'static VariantProfile> {
-    let variant = Variant::from_uci(name).ok()?;
-    PROFILES.iter().find(|profile| profile.variant == variant)
+    let lower = name.to_ascii_lowercase();
+    PROFILES
+        .iter()
+        .find(|profile| profile.name.eq_ignore_ascii_case(name) || profile.variant.uci() == lower)
 }
 
 /// A position in a specific variant.

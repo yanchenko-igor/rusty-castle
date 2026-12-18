@@ -63,12 +63,19 @@ pub fn cycle_piece(current: Option<(char, bool)>) -> Option<(char, bool)> {
 /// The dropdown is a view of session state; it must never disagree with the
 /// board after Restart, New, or loading a game.
 pub fn sync_variant_dropdown(dropdown: &gtk::DropDown, session: &Session) {
-    let index = match session.variant() {
-        Some(variant) => crate::domain::variants::PROFILES
+    let index = if session.is_chess960() {
+        crate::domain::variants::PROFILES
             .iter()
-            .position(|profile| profile.variant == variant.variant)
-            .unwrap_or(0),
-        None => 0,
+            .position(|profile| profile.chess960)
+            .unwrap_or(0)
+    } else {
+        match session.variant() {
+            Some(variant) => crate::domain::variants::PROFILES
+                .iter()
+                .position(|profile| profile.variant == variant.variant)
+                .unwrap_or(0),
+            None => 0,
+        }
     };
     if dropdown.selected() != index as u32 {
         dropdown.set_selected(index as u32);

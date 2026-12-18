@@ -19,7 +19,7 @@ fn gm04_black_can_move_after_white_in_atomic() {
 fn gm04_black_can_move_after_white_in_every_variant() {
     for profile in rusty_castle::domain::variants::PROFILES {
         let mut session = Session::default();
-        session.new_variant_game(profile.variant);
+        session.new_profile_game(*profile, 0);
 
         // Derive a legal move from the position rather than assuming one.
         let white = first_legal_move(&session)

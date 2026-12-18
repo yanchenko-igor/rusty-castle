@@ -23,8 +23,46 @@ impl Position {
                 Ok(fen) => fen.to_string(),
                 Err(error) => error.ignore().to_string(),
             },
-            None => Fen::from_position(&self.chess, EnPassantMode::Always).to_string(),
+            None => {
+                let fen = Fen::from_position(&self.chess, EnPassantMode::Always).to_string();
+                if self.chess.castles().mode().is_chess960() {
+                    // Shredder-FEN castling letters keep the Chess960 mode
+                    // detectable after a round trip through a FEN.
+                    let castling = shredder_castling(&self.chess);
+                    let mut fields = fen.split_whitespace();
+                    let board = fields.next().unwrap_or_default();
+                    let turn = fields.next().unwrap_or_default();
+                    let _old_castling = fields.next();
+                    let ep = fields.next().unwrap_or("-");
+                    let half = fields.next().unwrap_or("0");
+                    let full = fields.next().unwrap_or("1");
+                    format!("{board} {turn} {castling} {ep} {half} {full}")
+                } else {
+                    fen
+                }
+            }
         }
+    }
+
+    /// A Chess960 starting position using Sharnagl's index.
+    ///
+    /// The position is ordinary chess with a shuffled back rank and
+    /// Chess960-style castling rights.
+    pub fn chess960_start(index: u32) -> Self {
+        let board = shakmaty::Board::chess960(index % 960);
+        let setup = shakmaty::Setup {
+            board: board.clone(),
+            castling_rights: board.rooks(),
+            ..shakmaty::Setup::empty()
+        };
+        let chess = Chess::from_setup(setup, CastlingMode::Chess960)
+            .expect("a generated Chess960 start is legal");
+        Self { chess, setup: None }
+    }
+
+    /// Whether this position uses Chess960 castling rules.
+    pub fn is_chess960(&self) -> bool {
+        self.setup.is_none() && self.chess.castles().mode().is_chess960()
     }
 
     pub fn from_fen(text: &str) -> Result<Self, Error> {
@@ -192,7 +230,8 @@ impl Position {
         let chess = self.playable().ok()?;
         let san: San = text.parse().ok()?;
         let mv = san.to_move(&chess).ok()?;
-        Some(shakmaty::uci::UciMove::from_move(mv, CastlingMode::Standard).to_string())
+        let mode = chess.castles().mode();
+        Some(shakmaty::uci::UciMove::from_move(mv, mode).to_string())
     }
 
     /// Piece placement as 64 entries, rank 8 first, file a first.
@@ -274,6 +313,25 @@ impl Position {
             .filter_map(|mv| index_of(mv.to()))
             .collect()
     }
+}
+
+/// Writes castling rights as Shredder-FEN rook-file letters.
+fn shredder_castling(chess: &Chess) -> String {
+    use shakmaty::Position as _;
+
+    let mut out = String::new();
+    let rights = chess.castles().castling_rights();
+    for color in [shakmaty::Color::White, shakmaty::Color::Black] {
+        for rook in (rights & color.backrank()).into_iter().rev() {
+            let file = rook.file().char();
+            out.push(if color == shakmaty::Color::White {
+                file.to_ascii_uppercase()
+            } else {
+                file
+            });
+        }
+    }
+    if out.is_empty() { "-".to_owned() } else { out }
 }
 
 /// Converts a board index (0 = a8, 63 = h1) to a shakmaty square.

@@ -75,8 +75,8 @@ build.
 - Position editing mode (click cycles pieces), side-to-move flip
 - PGN open/save with semantic round trips and nonstandard starts
 - Multi-game collections with a game selector, filtering, and export
-- Chess variants: Atomic, Antichess, King of the Hill, Three-check, Crazyhouse, Racing Kings, and Horde
-- Engine play over UCI and CECP subprocesses
+- Chess variants: Chess960 with random starts, Atomic, Antichess, King of the Hill, Three-check, Crazyhouse, Racing Kings, and Horde
+- Engine play over UCI and CECP subprocesses; UCI_Chess960 is enabled automatically for Chess960 games
 - Engine analysis: score, depth, and principal variations bound to their position
 - Move annotations: comments and numeric annotation glyphs
 - Training mode: guess the move with navigation disabled
