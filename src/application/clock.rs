@@ -32,6 +32,30 @@ impl Side {
     }
 }
 
+/// One player's remaining time after a move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockSnapshot {
+    pub white: Duration,
+    pub black: Duration,
+}
+
+impl ClockSnapshot {
+    pub fn remaining(self, side: Side) -> Duration {
+        match side {
+            Side::White => self.white,
+            Side::Black => self.black,
+        }
+    }
+}
+
+/// A clock recorded with a finished game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedClock {
+    pub control: TimeControl,
+    /// Remaining times after each move, in move order.
+    pub after: Vec<ClockSnapshot>,
+}
+
 impl TimeControl {
     /// An incremental control from seconds.
     pub fn incremental(base_secs: u64, increment_secs: u64) -> Self {
@@ -166,6 +190,14 @@ impl Clock {
         match side {
             Side::White => self.white,
             Side::Black => self.black,
+        }
+    }
+
+    /// The remaining time for both sides.
+    pub fn snapshot(&self) -> ClockSnapshot {
+        ClockSnapshot {
+            white: self.white,
+            black: self.black,
         }
     }
 

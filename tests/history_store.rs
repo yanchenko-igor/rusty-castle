@@ -1,7 +1,10 @@
 //! SQLite history persistence.
 
+use std::time::Duration;
+
 use rusty_castle::adapters::history_store::HistoryStore;
 use rusty_castle::application::analysis::Score;
+use rusty_castle::application::clock::{ClockSnapshot, RecordedClock, TimeControl};
 use rusty_castle::application::history::{GameHistory, HistoryEntry};
 use rusty_castle::application::review::{MoveQuality, Review};
 
@@ -13,6 +16,7 @@ fn entry(white: &str, moves: &[&str]) -> HistoryEntry {
         result: "1-0".to_owned(),
         moves: moves.iter().map(|mv| (*mv).to_owned()).collect(),
         start_fen: None,
+        clock: None,
         review: None,
     }
 }
@@ -216,5 +220,87 @@ fn pruning_removes_the_review_with_the_game() {
         .expect("reviews");
     assert_eq!(games, 1);
     assert_eq!(reviews, 0);
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn clock_times_survive_a_reopen() {
+    let path = temp_path("clock");
+    let mut game = entry("Clocked", &["e4", "e5"]);
+    game.clock = Some(RecordedClock {
+        control: TimeControl::incremental(300, 2),
+        after: vec![
+            ClockSnapshot {
+                white: Duration::from_secs(298),
+                black: Duration::from_secs(300),
+            },
+            ClockSnapshot {
+                white: Duration::from_secs(298),
+                black: Duration::from_secs(299),
+            },
+        ],
+    });
+    let mut history = GameHistory::new();
+    history.record(game.clone()).expect("record");
+    let mut store = HistoryStore::open(&path).expect("open");
+    store.save(&history).expect("save");
+
+    let loaded = HistoryStore::open(&path)
+        .expect("reopen")
+        .load()
+        .expect("load");
+    assert_eq!(loaded.get(0).expect("game").clock, game.clock);
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn a_version_one_database_is_upgraded_without_losing_games() {
+    let path = temp_path("migrate");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    let conn = rusqlite::Connection::open(&path).expect("raw connection");
+    conn.execute_batch(
+        "CREATE TABLE games (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source TEXT NOT NULL,
+            white TEXT NOT NULL,
+            black TEXT NOT NULL,
+            result TEXT NOT NULL,
+            start_fen TEXT,
+            created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+         );
+         CREATE TABLE game_moves (
+            game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+            ply INTEGER NOT NULL,
+            san TEXT NOT NULL,
+            uci TEXT,
+            PRIMARY KEY (game_id, ply)
+         ) WITHOUT ROWID;
+         CREATE TABLE reviews (
+            game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+            engine TEXT,
+            depth INTEGER,
+            format_version INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+         );
+         CREATE TABLE review_positions (
+            game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+            ply INTEGER NOT NULL,
+            kind TEXT,
+            value INTEGER,
+            best_move TEXT,
+            PRIMARY KEY (game_id, ply)
+         ) WITHOUT ROWID;
+         PRAGMA user_version = 1;
+         INSERT INTO games (source, white, black, result) VALUES ('Local', 'Old', 'Game', '1-0');
+         INSERT INTO game_moves (game_id, ply, san, uci) VALUES (1, 1, 'e4', 'e2e4');",
+    )
+    .expect("legacy schema");
+
+    let store = HistoryStore::open(&path).expect("upgrade");
+    let loaded = store.load().expect("load");
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded.get(0).expect("game").white, "Old");
+    assert_eq!(loaded.get(0).expect("game").moves, ["e4"]);
+    assert!(loaded.get(0).expect("game").clock.is_none());
     let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }

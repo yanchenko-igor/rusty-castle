@@ -90,6 +90,25 @@ impl ClockView {
         self.top_captured.update(top_pieces, top_lead);
         self.bottom_captured.update(bottom_pieces, bottom_lead);
 
+        if let Some((clock, _)) = session.review_clock() {
+            show_clock(
+                &self.top,
+                &format_duration(clock.remaining(top_side)),
+                false,
+            );
+            show_clock(
+                &self.bottom,
+                &format_duration(clock.remaining(bottom_side)),
+                false,
+            );
+            return;
+        }
+        if session.is_reviewing_history() {
+            // Games recorded before clocks were stored have no times.
+            show_clock(&self.top, "--:--", false);
+            show_clock(&self.bottom, "--:--", false);
+            return;
+        }
         let Some(clock) = session.clock() else {
             let preview = format_duration(control.starting_time());
             show_clock(&self.top, &preview, false);
@@ -1865,6 +1884,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
                     break;
                 }
             }
+            session.set_recorded_clock(entry.clock.clone());
             drop(session);
             if !replayed {
                 // Do not leave a half-played game behind: reviewing it would
@@ -2680,6 +2700,9 @@ fn build_move_strip(app: &Rc<App>) -> gtk::Box {
         let moves = app.moves.clone();
         let updating = app.updating.clone();
         let review_view = app.review.clone();
+        let clock_display = app.clock_display.clone();
+        let flipped = app.flipped.clone();
+        let time_control = app.time_control.clone();
         button.connect_clicked(move |_| {
             let result = {
                 let mut session = session.borrow_mut();
@@ -2706,6 +2729,7 @@ fn build_move_strip(app: &Rc<App>) -> gtk::Box {
                 updating.set(true);
                 rebuild_move_list(&moves, &history, inspected, &review);
                 updating.set(false);
+                clock_display.update(&session.borrow(), flipped.get(), time_control.get());
                 board.queue_draw();
             }
         });

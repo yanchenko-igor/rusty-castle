@@ -12,6 +12,7 @@ fn entry(white: &str, black: &str, moves: &[&str]) -> HistoryEntry {
         result: "1-0".to_owned(),
         moves: moves.iter().map(|mv| (*mv).to_owned()).collect(),
         start_fen: None,
+        clock: None,
         review: None,
     }
 }

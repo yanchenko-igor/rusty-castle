@@ -12,6 +12,7 @@ use crate::{
     Error,
     application::{
         analysis::Score,
+        clock::{ClockSnapshot, RecordedClock, TimeControl},
         history::{GameHistory, HistoryEntry},
         review::Review,
         reviewer::line_from_san,
@@ -19,7 +20,7 @@ use crate::{
 };
 
 /// The schema version written to `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS games (
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS games (
     black TEXT NOT NULL,
     result TEXT NOT NULL,
     start_fen TEXT,
+    time_control TEXT,
     created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 );
 
@@ -37,6 +39,8 @@ CREATE TABLE IF NOT EXISTS game_moves (
     ply INTEGER NOT NULL,
     san TEXT NOT NULL,
     uci TEXT,
+    white_ms INTEGER,
+    black_ms INTEGER,
     PRIMARY KEY (game_id, ply)
 ) WITHOUT ROWID;
 
@@ -84,8 +88,18 @@ impl HistoryStore {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(database_error)?;
-        if version < SCHEMA_VERSION {
+        if version == 0 {
             conn.execute_batch(SCHEMA).map_err(database_error)?;
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(database_error)?;
+        } else if version < SCHEMA_VERSION {
+            // Version 1 stored moves and results, but not clocks.
+            conn.execute_batch(
+                "ALTER TABLE games ADD COLUMN time_control TEXT;
+                 ALTER TABLE game_moves ADD COLUMN white_ms INTEGER;
+                 ALTER TABLE game_moves ADD COLUMN black_ms INTEGER;",
+            )
+            .map_err(database_error)?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(database_error)?;
         }
@@ -97,11 +111,15 @@ impl HistoryStore {
         let mut history = GameHistory::new();
         let mut games = self
             .conn
-            .prepare("SELECT id, source, white, black, result, start_fen FROM games ORDER BY id")
+            .prepare(
+                "SELECT id, source, white, black, result, start_fen, time_control
+                 FROM games ORDER BY id",
+            )
             .map_err(database_error)?;
         let mut rows = games.query([]).map_err(database_error)?;
         while let Some(row) = rows.next().map_err(database_error)? {
             let id: i64 = row.get(0).map_err(database_error)?;
+            let time_control: Option<String> = row.get(6).map_err(database_error)?;
             let entry = HistoryEntry {
                 source: row.get(1).map_err(database_error)?,
                 white: row.get(2).map_err(database_error)?,
@@ -109,6 +127,7 @@ impl HistoryStore {
                 result: row.get(4).map_err(database_error)?,
                 moves: self.moves(id)?,
                 start_fen: row.get(5).map_err(database_error)?,
+                clock: self.recorded_clock(id, time_control.as_deref())?,
                 review: None,
             };
             if entry.moves.is_empty() {
@@ -130,6 +149,40 @@ impl HistoryStore {
             .map_err(database_error)?;
         rows.collect::<Result<Vec<String>, _>>()
             .map_err(database_error)
+    }
+
+    fn recorded_clock(
+        &self,
+        game_id: i64,
+        control: Option<&str>,
+    ) -> Result<Option<RecordedClock>, Error> {
+        let Some(control) = control.and_then(TimeControl::from_key) else {
+            return Ok(None);
+        };
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT white_ms, black_ms FROM game_moves
+                 WHERE game_id = ?1 ORDER BY ply",
+            )
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map(params![game_id], |row| {
+                Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?))
+            })
+            .map_err(database_error)?;
+        let mut after = Vec::new();
+        for row in rows {
+            let (white, black) = row.map_err(database_error)?;
+            let (Some(white), Some(black)) = (white, black) else {
+                return Ok(None);
+            };
+            after.push(ClockSnapshot {
+                white: std::time::Duration::from_millis(white as u64),
+                black: std::time::Duration::from_millis(black as u64),
+            });
+        }
+        Ok((!after.is_empty()).then_some(RecordedClock { control, after }))
     }
 
     fn review(
@@ -258,14 +311,15 @@ impl HistoryStore {
         for entry in history.entries() {
             transaction
                 .execute(
-                    "INSERT INTO games (source, white, black, result, start_fen)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO games (source, white, black, result, start_fen, time_control)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         &entry.source,
                         &entry.white,
                         &entry.black,
                         &entry.result,
-                        &entry.start_fen
+                        &entry.start_fen,
+                        entry.clock.as_ref().map(|clock| clock.control.to_key())
                     ],
                 )
                 .map_err(database_error)?;
@@ -279,11 +333,22 @@ impl HistoryStore {
                     .as_ref()
                     .and_then(|line| line.moves.get(index))
                     .map(|(_, uci)| uci.as_str());
+                let snapshot = entry
+                    .clock
+                    .as_ref()
+                    .and_then(|clock| clock.after.get(index));
                 transaction
                     .execute(
-                        "INSERT INTO game_moves (game_id, ply, san, uci)
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![game_id, (index + 1) as i64, san, uci],
+                        "INSERT INTO game_moves (game_id, ply, san, uci, white_ms, black_ms)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            game_id,
+                            (index + 1) as i64,
+                            san,
+                            uci,
+                            snapshot.map(|clock| clock.white.as_millis() as i64),
+                            snapshot.map(|clock| clock.black.as_millis() as i64)
+                        ],
                     )
                     .map_err(database_error)?;
             }

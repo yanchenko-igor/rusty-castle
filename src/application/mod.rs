@@ -34,6 +34,12 @@ pub struct Session {
     inspected: Option<usize>,
     variation: Option<Variation>,
     clock: Option<crate::application::clock::Clock>,
+    /// Remaining time after each move played with a clock.
+    clock_history: Vec<crate::application::clock::ClockSnapshot>,
+    /// Clock data loaded with a reviewed game.
+    recorded_clock: Option<crate::application::clock::RecordedClock>,
+    /// Whether the session currently holds a game loaded from history.
+    reviewing_history: bool,
     /// Set when playing a non-standard variant.
     variant: Option<crate::domain::variants::VariantPositionState>,
 }
@@ -90,12 +96,20 @@ impl Session {
         });
         self.accepted = next;
         self.inspected = None;
-        if let Some(clock) = self.clock.as_mut() {
+        self.recorded_clock = None;
+        self.reviewing_history = false;
+        let snapshot = if let Some(clock) = self.clock.as_mut() {
             clock.complete_move();
             // A finished game stops the clock: no side is on the move.
             if self.accepted.is_game_over() {
                 clock.pause();
             }
+            Some(clock.snapshot())
+        } else {
+            None
+        };
+        if let Some(snapshot) = snapshot {
+            self.clock_history.push(snapshot);
         }
     }
 
@@ -179,6 +193,10 @@ impl Session {
         self.history.clear();
         self.inspected = None;
         self.variation = None;
+        self.clock = None;
+        self.clock_history.clear();
+        self.recorded_clock = None;
+        self.reviewing_history = false;
         self.variant = None;
     }
 
@@ -220,6 +238,9 @@ impl Session {
         self.inspected = None;
         self.variation = None;
         self.clock = None;
+        self.clock_history.clear();
+        self.recorded_clock = None;
+        self.reviewing_history = false;
         self.variant = None;
     }
 
@@ -283,6 +304,9 @@ impl Session {
         self.inspected = None;
         self.variation = None;
         self.clock = None;
+        self.clock_history.clear();
+        self.recorded_clock = None;
+        self.reviewing_history = false;
         // A variant game restarts in its own variant, not the standard start.
         if let Some(variant) = &self.variant {
             self.variant = Some(crate::domain::variants::VariantPositionState::start(
@@ -298,6 +322,10 @@ impl Session {
         self.history.clear();
         self.inspected = None;
         self.variation = None;
+        self.clock = None;
+        self.clock_history.clear();
+        self.recorded_clock = None;
+        self.reviewing_history = false;
         Ok(())
     }
 
@@ -348,6 +376,9 @@ impl Session {
             control,
             self.accepted.white_to_move(),
         ));
+        self.clock_history.clear();
+        self.recorded_clock = None;
+        self.reviewing_history = false;
     }
 
     pub fn clock(&self) -> Option<&crate::application::clock::Clock> {
@@ -356,6 +387,46 @@ impl Session {
 
     pub fn clock_mut(&mut self) -> Option<&mut crate::application::clock::Clock> {
         self.clock.as_mut()
+    }
+
+    /// The clock to show while reviewing a recorded game.
+    ///
+    /// Returns the times after the inspected move, at the start for ply 0, and
+    /// the side to move in that position.
+    pub fn review_clock(
+        &self,
+    ) -> Option<(
+        crate::application::clock::ClockSnapshot,
+        crate::application::clock::Side,
+    )> {
+        let recorded = self.recorded_clock.as_ref()?;
+        let index = self.inspected.unwrap_or(self.history.len());
+        let snapshot = if index == 0 {
+            let start = recorded.control.starting_time();
+            crate::application::clock::ClockSnapshot {
+                white: start,
+                black: start,
+            }
+        } else {
+            *recorded.after.get(index - 1)?
+        };
+        let turn = if self.position_at(index)?.white_to_move() {
+            crate::application::clock::Side::White
+        } else {
+            crate::application::clock::Side::Black
+        };
+        Some((snapshot, turn))
+    }
+
+    /// Attaches clock data from a stored game after replaying it.
+    pub fn set_recorded_clock(&mut self, clock: Option<crate::application::clock::RecordedClock>) {
+        self.recorded_clock = clock;
+        self.reviewing_history = true;
+    }
+
+    /// Whether the shown game was loaded from history rather than played.
+    pub fn is_reviewing_history(&self) -> bool {
+        self.reviewing_history
     }
 
     /// Stops the clock, e.g. when the game ends.
@@ -395,6 +466,10 @@ impl Session {
         self.history = history;
         self.inspected = None;
         self.variation = None;
+        self.clock = None;
+        self.clock_history.clear();
+        self.recorded_clock = None;
+        self.reviewing_history = false;
         Ok(())
     }
 
@@ -466,6 +541,14 @@ impl Session {
             return None;
         }
         let result = self.outcome().unwrap_or_else(|| "*".to_owned());
+        let clock = self.clock.as_ref().and_then(|clock| {
+            (self.clock_history.len() == self.history.len()).then(|| {
+                crate::application::clock::RecordedClock {
+                    control: clock.control(),
+                    after: self.clock_history.clone(),
+                }
+            })
+        });
         Some(crate::application::history::HistoryEntry {
             source: source.to_owned(),
             white: "White".to_owned(),
@@ -477,6 +560,7 @@ impl Session {
                 .map(|record| record.san.clone())
                 .collect(),
             start_fen: (self.start.fen() != Position::default().fen()).then(|| self.start.fen()),
+            clock,
             review: None,
         })
     }

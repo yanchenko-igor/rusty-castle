@@ -62,3 +62,94 @@ fn gm03_clock_follows_black_to_move_start() {
     session.start_clock(incremental(300, 0));
     assert_eq!(session.clock().expect("clock").turn(), Side::Black);
 }
+
+#[test]
+fn gm03_history_records_clock_after_each_move() {
+    let mut session = Session::default();
+    session.start_clock(incremental(300, 0));
+    session.clock_mut().expect("clock").start();
+    session
+        .clock_mut()
+        .expect("clock")
+        .tick(Duration::from_secs(5))
+        .expect("tick");
+    session.play_coordinate_move("e2e4").expect("e4");
+    session
+        .clock_mut()
+        .expect("clock")
+        .tick(Duration::from_secs(10))
+        .expect("tick");
+    session.play_coordinate_move("e7e5").expect("e5");
+
+    let entry = session.to_history_entry("Local game").expect("entry");
+    let clock = entry.clock.expect("clock recorded");
+    assert_eq!(clock.control, incremental(300, 0));
+    assert_eq!(
+        clock.after,
+        [
+            rusty_castle::application::clock::ClockSnapshot {
+                white: Duration::from_secs(295),
+                black: Duration::from_secs(300),
+            },
+            rusty_castle::application::clock::ClockSnapshot {
+                white: Duration::from_secs(295),
+                black: Duration::from_secs(290),
+            },
+        ]
+    );
+}
+
+#[test]
+fn gm03_reviewing_a_recorded_game_shows_the_clock_at_each_ply() {
+    let mut recorded = Session::default();
+    recorded.start_clock(incremental(300, 0));
+    recorded.clock_mut().expect("clock").start();
+    recorded
+        .clock_mut()
+        .expect("clock")
+        .tick(Duration::from_secs(5))
+        .expect("tick");
+    recorded.play_coordinate_move("e2e4").expect("e4");
+    recorded
+        .clock_mut()
+        .expect("clock")
+        .tick(Duration::from_secs(10))
+        .expect("tick");
+    recorded.play_coordinate_move("e7e5").expect("e5");
+    let clock = recorded
+        .to_history_entry("Local game")
+        .expect("entry")
+        .clock
+        .expect("clock");
+
+    let mut review = Session::default();
+    review.play_san_move("e4").expect("replay e4");
+    review.play_san_move("e5").expect("replay e5");
+    review.set_recorded_clock(Some(clock));
+
+    let (snapshot, turn) = review.review_clock().expect("review clock");
+    assert_eq!(snapshot.white, Duration::from_secs(295));
+    assert_eq!(snapshot.black, Duration::from_secs(290));
+    assert_eq!(turn, Side::White);
+
+    review.inspect_ply(0).expect("start");
+    let (snapshot, turn) = review.review_clock().expect("start clock");
+    assert_eq!(snapshot.white, Duration::from_secs(300));
+    assert_eq!(snapshot.black, Duration::from_secs(300));
+    assert_eq!(turn, Side::White);
+
+    review.inspect_ply(1).expect("after e4");
+    let (snapshot, turn) = review.review_clock().expect("first move clock");
+    assert_eq!(snapshot.white, Duration::from_secs(295));
+    assert_eq!(snapshot.black, Duration::from_secs(300));
+    assert_eq!(turn, Side::Black);
+}
+
+#[test]
+fn gm03_a_history_game_without_clock_data_is_marked_unknown() {
+    let mut session = Session::default();
+    session.play_san_move("e4").expect("e4");
+    session.set_recorded_clock(None);
+    assert!(session.is_reviewing_history());
+    assert!(session.review_clock().is_none());
+}

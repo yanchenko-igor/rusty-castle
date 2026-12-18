@@ -8,6 +8,7 @@
 use crate::{
     Error,
     adapters::pgn::{Game, parse_pgn, write_pgn},
+    application::clock::RecordedClock,
     application::review::Review,
 };
 
@@ -31,6 +32,8 @@ pub struct HistoryEntry {
     pub moves: Vec<String>,
     /// The starting position, when it was not the standard one.
     pub start_fen: Option<String>,
+    /// The clock times after each move, when the game had a clock.
+    pub clock: Option<RecordedClock>,
     /// The engine's verdict on the game, when it has been reviewed.
     ///
     /// Stored with the game so reopening it does not need another engine run.
@@ -92,6 +95,7 @@ impl HistoryEntry {
                 .unwrap_or_else(|| "*".to_owned()),
             moves: game.moves.clone(),
             start_fen,
+            clock: None,
             review,
         }
     }
