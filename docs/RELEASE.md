@@ -31,6 +31,28 @@ it after a release breaks desktop integration and settings identity.
 - `LICENSE` — license notice; `LICENSE-MIT` contains the source license. `docs/LICENSING.md` explains the GPL consequence of
   distributing binaries that link Shakmaty.
 
+## Arch Linux package
+
+A local PKGBUILD lives in `packaging/arch/`. It builds the current committed
+checkout, installs the binary, desktop entry, AppStream metadata, icon, and
+license notices:
+
+```sh
+cd packaging/arch
+makepkg -si
+```
+
+The package declares the binary license (`GPL-3.0-or-later` because of
+Shakmaty), while the source remains MIT; `docs/LICENSING.md` explains the
+distinction.
+
+For an AUR/release package, replace the local `git+file://` source with the
+GitHub release tarball:
+
+```sh
+source=("$pkgname-$pkgver.tar.gz::https://github.com/yanchenko-igor/rusty-castle/archive/v$pkgver.tar.gz")
+```
+
 ## Remaining before the first public release
 
 1. GitHub account confirmed: `yanchenko-igor`; repository `rusty-castle`.

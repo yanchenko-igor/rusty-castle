@@ -45,6 +45,18 @@ src/
 Run `cargo run` to launch the application. Run `cargo test` for the suite and
 `cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` for hygiene.
 
+### Arch Linux
+
+A local PKGBUILD is in `packaging/arch/`:
+
+```sh
+cd packaging/arch
+makepkg -si
+```
+
+It builds the current committed checkout. For an AUR/release package, point the
+source at the GitHub release tarball instead; see [docs/RELEASE.md](docs/RELEASE.md).
+
 ### Implemented
 
 - Ordinary-chess rules via Shakmaty (GPL-3.0-or-later), behind the domain boundary

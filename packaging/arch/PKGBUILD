@@ -1,0 +1,44 @@
+# Maintainer: Igor Yanchenko <yanchenko.igor@gmail.com>
+pkgname=rusty-castle
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Play, analyse, and review chess with UCI engines"
+arch=('x86_64' 'aarch64')
+url="https://github.com/yanchenko-igor/rusty-castle"
+# The source is MIT. The linked binary includes GPL-3.0-or-later Shakmaty, so
+# the distributed package is GPL-3.0-or-later. See docs/LICENSING.md.
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'sqlite')
+makedepends=('cargo' 'git')
+optdepends=(
+  'stockfish: play against a computer or analyse positions'
+  'lc0: neural-network chess engine'
+)
+options=('!debug')
+# Local build source: the repository containing this PKGBUILD.
+# For an AUR/release package, replace this with:
+# source=("$pkgname-$pkgver.tar.gz::https://github.com/yanchenko-igor/rusty-castle/archive/v$pkgver.tar.gz")
+_repo_root="$(realpath "$startdir/../..")"
+source=("$pkgname::git+file://$_repo_root")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/$pkgname"
+  cargo build --release --locked
+}
+
+package() {
+  cd "$srcdir/$pkgname"
+
+  install -Dm755 target/release/rusty-castle "$pkgdir/usr/bin/rusty-castle"
+  install -Dm644 data/io.github.yanchenko_igor.RustyCastle.desktop \
+    "$pkgdir/usr/share/applications/io.github.yanchenko_igor.RustyCastle.desktop"
+  install -Dm644 data/io.github.yanchenko_igor.RustyCastle.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.yanchenko_igor.RustyCastle.metainfo.xml"
+  install -Dm644 data/icons/hicolor/scalable/apps/io.github.yanchenko_igor.RustyCastle.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.yanchenko_igor.RustyCastle.svg"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 docs/LICENSING.md "$pkgdir/usr/share/licenses/$pkgname/LICENSING.md"
+}
