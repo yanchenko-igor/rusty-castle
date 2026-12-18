@@ -37,6 +37,66 @@ pub fn run() -> gtk::glib::ExitCode {
     app.run()
 }
 
+/// The two clocks beside the board: black above it, white below it.
+#[derive(Clone)]
+struct ClockView {
+    white: gtk::Label,
+    black: gtk::Label,
+}
+
+impl ClockView {
+    fn new() -> Self {
+        Self {
+            white: clock_label(),
+            black: clock_label(),
+        }
+    }
+
+    /// Shows the remaining time and highlights the side to move.
+    ///
+    /// With no clock, both labels show the default 5+0 control, dimmed.
+    fn update(&self, session: &Session) {
+        use crate::application::clock::Side;
+
+        let Some(clock) = session.clock() else {
+            show_clock(&self.white, "05:00", false);
+            show_clock(&self.black, "05:00", false);
+            return;
+        };
+        let running = clock.is_running();
+        show_clock(
+            &self.white,
+            &format_duration(clock.remaining(Side::White)),
+            running && clock.turn() == Side::White,
+        );
+        show_clock(
+            &self.black,
+            &format_duration(clock.remaining(Side::Black)),
+            running && clock.turn() == Side::Black,
+        );
+    }
+}
+
+fn clock_label() -> gtk::Label {
+    let label = gtk::Label::new(Some("05:00"));
+    label.add_css_class("monospace");
+    label.add_css_class("title-2");
+    label.add_css_class("dim-label");
+    label.set_width_chars(6);
+    label
+}
+
+fn show_clock(label: &gtk::Label, text: &str, active: bool) {
+    if active {
+        // The side to move is bold; the other clock is dimmed.
+        label.set_markup(&format!("<b>{text}</b>"));
+        label.remove_css_class("dim-label");
+    } else {
+        label.set_text(text);
+        label.add_css_class("dim-label");
+    }
+}
+
 /// Shared state the views read and write.
 struct App {
     session: Shared,
@@ -80,6 +140,8 @@ struct App {
     ///
     /// Empty until a review has run, so an ordinary game shows no marks.
     review: Rc<RefCell<crate::application::review::Review>>,
+    /// The clocks drawn above and below the board.
+    clock_display: ClockView,
     window: ApplicationWindow,
 }
 
@@ -88,6 +150,7 @@ impl App {
     fn refresh(&self) {
         let (status_text, history, inspected) = {
             let session = self.session.borrow();
+            self.clock_display.update(&session);
             (
                 session.status_text(),
                 session
@@ -223,6 +286,7 @@ impl App {
         let history_index = self.history_index.clone();
         let review = self.review.clone();
         let review_output = self.review_output.clone();
+        let clock_display = self.clock_display.clone();
         let games_list = self.games_list.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
             let result = {
@@ -261,6 +325,7 @@ impl App {
                             rebuild_move_list(&moves, &history_san, inspected, &empty);
                             updating.set(false);
                             board.queue_draw();
+                            clock_display.update(&session.borrow());
 
                             if over {
                                 let text = outcome.unwrap_or_else(|| "*".to_owned());
@@ -365,6 +430,8 @@ fn build_ui(app: &Application) {
             ),
         };
 
+    let clock_display = ClockView::new();
+
     let app_state = Rc::new(App {
         session,
         engine,
@@ -389,8 +456,44 @@ fn build_ui(app: &Application) {
         history_store: Rc::new(RefCell::new(history_store)),
         history_index: Rc::new(std::cell::Cell::new(None)),
         review: Rc::new(RefCell::new(crate::application::review::Review::new())),
+        clock_display: clock_display.clone(),
         window: window.clone(),
     });
+
+    // Tick the clock once a second. The display is part of the board area, so
+    // the timer lives here rather than inside the Play panel.
+    {
+        let app = app_state.clone();
+        gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            let mut session = app.session.borrow_mut();
+            if session.clock().is_none() {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            if !session.clock().is_some_and(|clock| clock.is_running()) {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            if session.is_game_over() {
+                if let Some(clock) = session.clock_mut() {
+                    clock.pause();
+                }
+                let outcome = session.outcome().unwrap_or_else(|| "*".to_owned());
+                app.clock_display.update(&session);
+                drop(session);
+                app.status.set_text(&format!("game over: {outcome}"));
+                return gtk::glib::ControlFlow::Continue;
+            }
+            let result = session
+                .clock_mut()
+                .expect("clock present")
+                .tick(std::time::Duration::from_secs(1));
+            app.clock_display.update(&session);
+            drop(session);
+            if let Err(error) = result {
+                app.status.set_text(&format!("{error}"));
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    }
 
     // ---- Layout -----------------------------------------------------------
     // One board and one move strip; only the context panel changes with mode.
@@ -402,7 +505,7 @@ fn build_ui(app: &Application) {
     panel_stack.add_named(&build_engines_panel(&app_state), Some("engines"));
 
     let view = gtk::Box::new(Orientation::Vertical, 0);
-    view.append(&board_and_panel(&app_state.board, &panel_stack));
+    view.append(&board_and_panel(&app_state, &panel_stack));
     view.append(&build_move_strip(&app_state));
 
     let rail = gtk::Box::new(Orientation::Vertical, 6);
@@ -462,13 +565,16 @@ fn build_ui(app: &Application) {
 }
 
 /// A board plus a context panel, the shape every mode shares.
-fn board_and_panel(board: &DrawingArea, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
-    let board_area = gtk::Box::new(Orientation::Vertical, 0);
+fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let board_area = gtk::Box::new(Orientation::Vertical, 4);
     board_area.set_hexpand(true);
     board_area.set_vexpand(true);
     board_area.set_halign(gtk::Align::Center);
     board_area.set_valign(gtk::Align::Center);
-    board_area.append(board);
+    // Black plays from the top of the board, white from the bottom.
+    board_area.append(&clock_row("Black", &app.clock_display.black));
+    board_area.append(&app.board);
+    board_area.append(&clock_row("White", &app.clock_display.white));
 
     let row = gtk::Box::new(Orientation::Horizontal, 20);
     row.set_hexpand(true);
@@ -479,6 +585,20 @@ fn board_and_panel(board: &DrawingArea, panel: &impl IsA<gtk::Widget>) -> gtk::B
     row.set_margin_end(16);
     row.append(&board_area);
     row.append(panel);
+    row
+}
+
+/// A player name on the left and that side's clock on the right, spanning the
+/// board's width.
+fn clock_row(name: &str, clock: &gtk::Label) -> gtk::Box {
+    let row = gtk::Box::new(Orientation::Horizontal, 8);
+    row.set_hexpand(true);
+    let label = gtk::Label::new(Some(name));
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    label.add_css_class("dim-label");
+    row.append(&label);
+    row.append(clock);
     row
 }
 
@@ -515,65 +635,27 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
     tab.set_margin_start(10);
     tab.set_margin_end(10);
 
-    // Clock controls.
-    let clock_row = gtk::Box::new(Orientation::Horizontal, 6);
+    // Clock control. The clocks themselves sit above and below the board.
+    let clock_bar = gtk::Box::new(Orientation::Horizontal, 6);
     let clock_button = gtk::Button::with_label("Start 5+0");
-    let clock_label = gtk::Label::new(Some(""));
-    clock_label.add_css_class("monospace");
-    clock_row.append(&clock_button);
-    clock_row.append(&clock_label);
-    tab.append(&clock_row);
+    clock_bar.append(&clock_button);
+    tab.append(&clock_bar);
 
     {
-        let session = app.session.clone();
-        let status = app.status.clone();
-        let clock_label = clock_label.clone();
+        let app = app.clone();
         clock_button.connect_clicked(move |_| {
-            session
-                .borrow_mut()
-                .start_clock(crate::application::clock::TimeControl::Incremental {
+            {
+                let mut session = app.session.borrow_mut();
+                session.start_clock(crate::application::clock::TimeControl::Incremental {
                     base: std::time::Duration::from_secs(300),
                     increment: std::time::Duration::ZERO,
                 });
-            if let Some(clock) = session.borrow_mut().clock_mut() {
-                clock.start();
-            }
-            status.set_text("clock started");
-        });
-
-        let session = app.session.clone();
-        let status = app.status.clone();
-        gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
-            let mut session = session.borrow_mut();
-            if session.clock().is_none() {
-                return gtk::glib::ControlFlow::Continue;
-            }
-            if !session.clock().is_some_and(|clock| clock.is_running()) {
-                return gtk::glib::ControlFlow::Continue;
-            }
-            if session.is_game_over() {
                 if let Some(clock) = session.clock_mut() {
-                    clock.pause();
+                    clock.start();
                 }
-                let outcome = session.outcome().unwrap_or_else(|| "*".to_owned());
-                drop(session);
-                status.set_text(&format!("game over: {outcome}"));
-                return gtk::glib::ControlFlow::Continue;
             }
-            let result = session
-                .clock_mut()
-                .expect("clock present")
-                .tick(std::time::Duration::from_secs(1));
-            let clock = session.clock().expect("clock present");
-            let white = format_duration(clock.remaining(crate::application::clock::Side::White));
-            let black = format_duration(clock.remaining(crate::application::clock::Side::Black));
-            let turn = clock.turn();
-            drop(session);
-            clock_label.set_text(&format!("{white}  ·  {black}  ({turn:?})"));
-            if let Err(error) = result {
-                status.set_text(&format!("{error}"));
-            }
-            gtk::glib::ControlFlow::Continue
+            app.refresh();
+            app.status.set_text("clock started");
         });
     }
 
