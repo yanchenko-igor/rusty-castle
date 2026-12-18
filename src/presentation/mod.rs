@@ -691,8 +691,8 @@ fn build_ui(app: &Application) {
     let run: RunSlot = Rc::new(RefCell::new(None));
 
     let board = DrawingArea::builder()
-        .content_width(360)
-        .content_height(360)
+        .content_width(440)
+        .content_height(440)
         .hexpand(true)
         .vexpand(true)
         .build();
@@ -714,7 +714,7 @@ fn build_ui(app: &Application) {
         .application(app)
         .title("Chess Studio")
         .default_width(1280)
-        .default_height(860)
+        .default_height(880)
         .build();
 
     let edit = gtk::ToggleButton::with_label("Edit");
@@ -832,6 +832,7 @@ fn build_ui(app: &Application) {
     // A widget can have a single parent, so the board is not duplicated.
     let panel_stack = gtk::Stack::new();
     panel_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+    panel_stack.set_valign(gtk::Align::Start);
     panel_stack.add_named(&build_play_panel(&app_state), Some("play"));
     panel_stack.add_named(&build_analyze_panel(&app_state), Some("analyze"));
     panel_stack.add_named(&build_engines_panel(&app_state), Some("engines"));
@@ -847,6 +848,8 @@ fn build_ui(app: &Application) {
     mode_header.append(&mode_hint);
 
     let view = gtk::Box::new(Orientation::Vertical, 0);
+    view.set_hexpand(true);
+    view.set_vexpand(true);
     view.append(&mode_header);
     view.append(&board_and_panel(&app_state, &panel_stack));
     view.append(&build_move_strip(&app_state));
@@ -868,7 +871,7 @@ fn build_ui(app: &Application) {
     let mut group: Option<gtk::ToggleButton> = None;
     for (name, label, icon_name) in [
         ("play", "Play", "media-playback-start-symbolic"),
-        ("analyze", "Analyze", "utilities-system-monitor-symbolic"),
+        ("analyze", "Analyze", "edit-find-symbolic"),
         ("engines", "Engines", "preferences-system-symbolic"),
     ] {
         let button = gtk::ToggleButton::new();
@@ -911,6 +914,8 @@ fn build_ui(app: &Application) {
     }
 
     let root = gtk::Box::new(Orientation::Horizontal, 0);
+    root.set_hexpand(true);
+    root.set_vexpand(true);
     root.append(&rail);
     root.append(&view);
     app_state.window.set_child(Some(&root));
@@ -937,7 +942,7 @@ fn build_ui(app: &Application) {
 fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
     let board_area = gtk::Box::new(Orientation::Vertical, 4);
     board_area.add_css_class("board-card");
-    board_area.set_hexpand(true);
+    board_area.set_hexpand(false);
     board_area.set_vexpand(true);
     board_area.set_halign(gtk::Align::Center);
     board_area.set_valign(gtk::Align::Start);
@@ -952,13 +957,14 @@ fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
         &app.clock_display.white,
     ));
 
-    let row = gtk::Box::new(Orientation::Horizontal, 24);
-    row.set_hexpand(true);
+    let row = gtk::Box::new(Orientation::Horizontal, 20);
+    row.set_hexpand(false);
     row.set_vexpand(true);
+    row.set_halign(gtk::Align::Center);
     row.set_margin_top(12);
     row.set_margin_bottom(20);
-    row.set_margin_start(24);
-    row.set_margin_end(24);
+    row.set_margin_start(20);
+    row.set_margin_end(20);
     // The context panel can outgrow a short window; scroll it rather than
     // letting the card clip its controls.
     let panel_scroll = ScrolledWindow::builder()
@@ -993,10 +999,9 @@ fn player_row(captured: &CapturedView, clock: &gtk::Label) -> gtk::Box {
 fn build_play_panel(app: &Rc<App>) -> gtk::Box {
     let panel = gtk::Box::new(Orientation::Vertical, 10);
     panel.add_css_class("panel-card");
-    panel.set_width_request(320);
+    panel.set_width_request(300);
 
     let tabs = gtk::Notebook::new();
-    tabs.set_vexpand(true);
     tabs.append_page(&build_game_tab(app), Some(&gtk::Label::new(Some("Game"))));
     tabs.append_page(
         &build_tournament_tab(app),
@@ -1061,6 +1066,7 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
 
     // The engine is configured on the Engines page, not here.
     let engine_button = gtk::Button::with_label("Start configured engine");
+    engine_button.add_css_class("primary");
     tab.append(&engine_button);
     {
         let engine = app.engine.clone();
@@ -1087,9 +1093,6 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
         });
     }
 
-    let spacer = gtk::Box::new(Orientation::Vertical, 0);
-    spacer.set_vexpand(true);
-    tab.append(&spacer);
     tab
 }
 
@@ -1148,9 +1151,6 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
         },
     );
 
-    let spacer = gtk::Box::new(Orientation::Vertical, 0);
-    spacer.set_vexpand(true);
-    tab.append(&spacer);
     tab
 }
 
@@ -1158,7 +1158,7 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
 fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     let panel = gtk::Box::new(Orientation::Vertical, 10);
     panel.add_css_class("panel-card");
-    panel.set_width_request(320);
+    panel.set_width_request(300);
 
     // Every game played, listed so one can be chosen for review.
     let games_label = gtk::Label::new(Some("GAME HISTORY"));
@@ -1470,9 +1470,6 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     panel.append(&file_row);
     wire_files(app, &open_button, &save_button);
 
-    let spacer = gtk::Box::new(Orientation::Vertical, 0);
-    spacer.set_vexpand(true);
-    panel.append(&spacer);
     panel
 }
 
@@ -1480,7 +1477,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
 fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     let panel = gtk::Box::new(Orientation::Vertical, 10);
     panel.add_css_class("panel-card");
-    panel.set_width_request(320);
+    panel.set_width_request(300);
 
     let current = gtk::Label::new(Some("No engine running"));
     current.set_xalign(0.0);
@@ -1631,9 +1628,6 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     note.add_css_class("dim-label");
     panel.append(&note);
 
-    let spacer = gtk::Box::new(Orientation::Vertical, 0);
-    spacer.set_vexpand(true);
-    panel.append(&spacer);
     panel
 }
 
@@ -1641,14 +1635,20 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
 fn build_move_strip(app: &Rc<App>) -> gtk::Box {
     let strip = gtk::Box::new(Orientation::Vertical, 6);
     strip.add_css_class("move-strip");
-    strip.set_margin_start(24);
-    strip.set_margin_end(24);
+    strip.set_margin_start(20);
+    strip.set_margin_end(20);
     strip.set_margin_bottom(16);
 
     let nav = gtk::Box::new(Orientation::Horizontal, 4);
-    for (label, action) in [("|<", 0u8), ("<", 1), (">", 2), (">|", 3)] {
-        let button = gtk::Button::with_label(label);
+    for (icon, tooltip, action) in [
+        ("go-first-symbolic", "First move", 0u8),
+        ("go-previous-symbolic", "Previous move", 1),
+        ("go-next-symbolic", "Next move", 2),
+        ("go-last-symbolic", "Last move", 3),
+    ] {
+        let button = gtk::Button::from_icon_name(icon);
         button.add_css_class("nav-control");
+        button.set_tooltip_text(Some(tooltip));
         let session = app.session.clone();
         let board = app.board.clone();
         let moves = app.moves.clone();
@@ -1742,7 +1742,7 @@ fn build_move_strip(app: &Rc<App>) -> gtk::Box {
 
     let scroll = ScrolledWindow::builder()
         .child(&app.moves)
-        .min_content_height(110)
+        .min_content_height(84)
         .build();
     strip.append(&scroll);
 

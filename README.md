@@ -47,6 +47,7 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Engine command, depth, and UCI option values persisted across sessions
 - Game history, moves, and reviews stored in a local SQLite database; PGN import/export preserved
 - Board coordinates and single-instance application
+- Dark studio theme: amber accent, slate board, rounded cards, symbolic navigation
 - Cburnett vector pieces for both colours, including detail lines and eyes
 
 ### Not yet implemented

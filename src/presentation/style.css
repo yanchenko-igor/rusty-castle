@@ -267,12 +267,15 @@ notebook > header {
 }
 
 notebook > header > tabs > tab {
-  background: transparent;
+  background-color: transparent;
+  background-image: none;
   border: 0;
   border-radius: 8px;
+  box-shadow: none;
   color: #a3a9b0;
   font-weight: 600;
   min-height: 28px;
+  outline: none;
   padding: 4px 12px;
 }
 
@@ -283,7 +286,11 @@ notebook > header > tabs > tab:hover {
 
 notebook > header > tabs > tab:checked {
   background-color: #23272c;
+  background-image: none;
+  border: 0;
+  box-shadow: none;
   color: #e0a23a;
+  outline: none;
 }
 
 notebook > stack {
@@ -292,9 +299,9 @@ notebook > stack {
 
 /* Lists ---------------------------------------------------------------- */
 
-listbox,
-listbox.view,
-listbox.background,
+list,
+list.view,
+list.background,
 scrolledwindow,
 scrolledwindow > viewport,
 viewport,
@@ -303,27 +310,28 @@ viewport.view {
   background-image: none;
 }
 
-listbox > row {
+list > row {
   background: transparent;
   border-radius: 7px;
-  padding: 2px 8px;
+  min-height: 24px;
+  padding: 4px 10px;
 }
 
-listbox > row:hover {
+list > row:hover {
   background-color: #23272c;
 }
 
-listbox > row:selected,
-listbox > row:selected:hover,
-listbox row:selected,
-listbox row:selected:hover {
+list > row:selected,
+list > row:selected:hover,
+list row:selected,
+list row:selected:hover {
   background-color: rgba(224, 162, 58, 0.18);
   background-image: none;
   color: #ece9e2;
 }
 
-listbox > row:selected label,
-listbox row:selected label {
+list > row:selected label,
+list row:selected label {
   color: #ece9e2;
 }
 
