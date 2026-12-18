@@ -95,6 +95,8 @@ impl ClockView {
 
 /// The size of one captured-piece icon.
 const CAPTURE_ICON: i32 = 26;
+/// A gap between groups of different captured pieces.
+const CAPTURE_GROUP_GAP: f64 = 4.0;
 
 /// The captured pieces for one side, followed by its material lead when ahead.
 #[derive(Clone)]
@@ -108,6 +110,35 @@ struct CapturedView {
 struct CaptureState {
     pieces: Vec<char>,
     lead: Option<i32>,
+}
+
+/// Consecutive runs of the same piece, in display order.
+fn capture_runs(pieces: &[char]) -> Vec<(char, usize)> {
+    let mut runs: Vec<(char, usize)> = Vec::new();
+    for &letter in pieces {
+        match runs.last_mut() {
+            Some((last, count)) if *last == letter => *count += 1,
+            _ => runs.push((letter, 1)),
+        }
+    }
+    runs
+}
+
+/// The width of the stacked captured pieces.
+///
+/// Pieces in one group overlap by half their width, so five pawns take three
+/// icon widths rather than five.
+fn capture_width(pieces: &[char]) -> i32 {
+    let size = CAPTURE_ICON as f64;
+    let step = size / 2.0;
+    let mut width = 0.0;
+    for (group, (_, count)) in capture_runs(pieces).iter().enumerate() {
+        if group > 0 {
+            width += CAPTURE_GROUP_GAP;
+        }
+        width += size + (*count as f64 - 1.0) * step;
+    }
+    width.ceil() as i32
 }
 
 impl CapturedView {
@@ -127,8 +158,23 @@ impl CapturedView {
         area.set_draw_func(move |_, cr, _, _| {
             let state = draw_state.borrow();
             let size = CAPTURE_ICON as f64;
-            for (index, letter) in state.pieces.iter().enumerate() {
-                pieces::draw_piece(cr, *letter, piece_white, index as f64 * size, 0.0, size);
+            let step = size / 2.0;
+            let mut x = 0.0;
+            for (group, (letter, count)) in capture_runs(&state.pieces).iter().enumerate() {
+                if group > 0 {
+                    x += CAPTURE_GROUP_GAP;
+                }
+                for index in 0..*count {
+                    pieces::draw_piece(
+                        cr,
+                        *letter,
+                        piece_white,
+                        x + index as f64 * step,
+                        0.0,
+                        size,
+                    );
+                }
+                x += size + (*count as f64 - 1.0) * step;
             }
         });
         let points = gtk::Label::new(Some(""));
@@ -154,8 +200,7 @@ impl CapturedView {
         if changed {
             self.points
                 .set_text(&lead.map(|points| format!("+{points}")).unwrap_or_default());
-            self.area
-                .set_content_width(captured.len() as i32 * CAPTURE_ICON);
+            self.area.set_content_width(capture_width(captured));
             self.area.queue_draw();
         }
     }
@@ -2291,5 +2336,31 @@ fn rebuild_games_list(list: &ListBox, history: &crate::application::history::Gam
         let row = gtk::Label::new(Some(&entry.label()));
         row.set_xalign(0.0);
         list.append(&row);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CAPTURE_GROUP_GAP, CAPTURE_ICON, capture_runs, capture_width};
+
+    #[test]
+    fn captured_runs_group_identical_pieces() {
+        assert!(capture_runs(&[]).is_empty());
+        assert_eq!(
+            capture_runs(&['p', 'p', 'p', 'q', 'q', 'r']),
+            vec![('p', 3), ('q', 2), ('r', 1)]
+        );
+    }
+
+    #[test]
+    fn stacked_groups_save_space() {
+        assert_eq!(capture_width(&['p']), CAPTURE_ICON);
+        // Five pawns: one full icon plus four half-width steps.
+        assert_eq!(capture_width(&['p'; 5]), CAPTURE_ICON * 3);
+        // Different pieces start a new group after a gap.
+        assert_eq!(
+            capture_width(&['p', 'q']),
+            CAPTURE_ICON * 2 + CAPTURE_GROUP_GAP.ceil() as i32
+        );
     }
 }
