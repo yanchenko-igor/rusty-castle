@@ -8,6 +8,7 @@ pub mod engine_change;
 pub mod engine_options;
 pub mod engine_session;
 pub mod history;
+pub mod material;
 pub mod review;
 pub mod reviewer;
 pub mod tournament;

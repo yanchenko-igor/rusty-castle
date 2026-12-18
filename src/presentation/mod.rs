@@ -37,26 +37,42 @@ pub fn run() -> gtk::glib::ExitCode {
     app.run()
 }
 
-/// The two clocks beside the board: black above it, white below it.
+/// The two clocks and captured material beside the board.
+///
+/// Black's row is above the board, white's below it.
 #[derive(Clone)]
 struct ClockView {
     white: gtk::Label,
     black: gtk::Label,
+    white_captured: CapturedView,
+    black_captured: CapturedView,
 }
 
 impl ClockView {
     fn new() -> Self {
+        let white = clock_label();
+        white.set_tooltip_text(Some("White's clock"));
+        let black = clock_label();
+        black.set_tooltip_text(Some("Black's clock"));
         Self {
-            white: clock_label(),
-            black: clock_label(),
+            white,
+            black,
+            // White's row shows the black pieces White has taken, and the
+            // black row shows the white pieces Black has taken.
+            white_captured: CapturedView::new(false),
+            black_captured: CapturedView::new(true),
         }
     }
 
-    /// Shows the remaining time and highlights the side to move.
+    /// Shows the remaining time, whose turn it is, and the captures.
     ///
     /// With no clock, both labels show the default 5+0 control, dimmed.
     fn update(&self, session: &Session) {
         use crate::application::clock::Side;
+
+        let taken = crate::application::material::captured(session);
+        self.white_captured.update(&taken.white, taken.white_lead());
+        self.black_captured.update(&taken.black, taken.black_lead());
 
         let Some(clock) = session.clock() else {
             show_clock(&self.white, "05:00", false);
@@ -74,6 +90,74 @@ impl ClockView {
             &format_duration(clock.remaining(Side::Black)),
             running && clock.turn() == Side::Black,
         );
+    }
+}
+
+/// The size of one captured-piece icon.
+const CAPTURE_ICON: i32 = 26;
+
+/// The captured pieces for one side, followed by its material lead when ahead.
+#[derive(Clone)]
+struct CapturedView {
+    area: gtk::DrawingArea,
+    points: gtk::Label,
+    state: Rc<RefCell<CaptureState>>,
+}
+
+#[derive(Default)]
+struct CaptureState {
+    pieces: Vec<char>,
+    lead: Option<i32>,
+}
+
+impl CapturedView {
+    /// `piece_white` is the colour of the captured pieces drawn here: white
+    /// pieces on Black's row, black pieces on White's row.
+    fn new(piece_white: bool) -> Self {
+        let area = gtk::DrawingArea::new();
+        area.set_content_height(CAPTURE_ICON);
+        area.set_content_width(0);
+        area.set_tooltip_text(Some(if piece_white {
+            "White pieces captured by Black"
+        } else {
+            "Black pieces captured by White"
+        }));
+        let state = Rc::new(RefCell::new(CaptureState::default()));
+        let draw_state = state.clone();
+        area.set_draw_func(move |_, cr, _, _| {
+            let state = draw_state.borrow();
+            let size = CAPTURE_ICON as f64;
+            for (index, letter) in state.pieces.iter().enumerate() {
+                pieces::draw_piece(cr, *letter, piece_white, index as f64 * size, 0.0, size);
+            }
+        });
+        let points = gtk::Label::new(Some(""));
+        points.set_xalign(0.0);
+        points.add_css_class("monospace");
+        Self {
+            area,
+            points,
+            state,
+        }
+    }
+
+    fn update(&self, captured: &[char], lead: Option<i32>) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let changed = state.pieces.as_slice() != captured || state.lead != lead;
+            if changed {
+                state.pieces = captured.to_vec();
+                state.lead = lead;
+            }
+            changed
+        };
+        if changed {
+            self.points
+                .set_text(&lead.map(|points| format!("+{points}")).unwrap_or_default());
+            self.area
+                .set_content_width(captured.len() as i32 * CAPTURE_ICON);
+            self.area.queue_draw();
+        }
     }
 }
 
@@ -197,6 +281,7 @@ impl App {
                             history: &self.history,
                             history_store: &self.history_store,
                             history_index: &self.history_index,
+                            clock_display: &self.clock_display,
                         },
                     );
                 }
@@ -572,9 +657,15 @@ fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
     board_area.set_halign(gtk::Align::Center);
     board_area.set_valign(gtk::Align::Center);
     // Black plays from the top of the board, white from the bottom.
-    board_area.append(&clock_row("Black", &app.clock_display.black));
+    board_area.append(&player_row(
+        &app.clock_display.black_captured,
+        &app.clock_display.black,
+    ));
     board_area.append(&app.board);
-    board_area.append(&clock_row("White", &app.clock_display.white));
+    board_area.append(&player_row(
+        &app.clock_display.white_captured,
+        &app.clock_display.white,
+    ));
 
     let row = gtk::Box::new(Orientation::Horizontal, 20);
     row.set_hexpand(true);
@@ -588,16 +679,16 @@ fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
     row
 }
 
-/// A player name on the left and that side's clock on the right, spanning the
-/// board's width.
-fn clock_row(name: &str, clock: &gtk::Label) -> gtk::Box {
-    let row = gtk::Box::new(Orientation::Horizontal, 8);
+/// A player's captured pieces and material lead on the left, its clock on the
+/// right, spanning the board's width.
+fn player_row(captured: &CapturedView, clock: &gtk::Label) -> gtk::Box {
+    let row = gtk::Box::new(Orientation::Horizontal, 6);
     row.set_hexpand(true);
-    let label = gtk::Label::new(Some(name));
-    label.set_xalign(0.0);
-    label.set_hexpand(true);
-    label.add_css_class("dim-label");
-    row.append(&label);
+    row.append(&captured.area);
+    row.append(&captured.points);
+    let spacer = gtk::Box::new(Orientation::Vertical, 0);
+    spacer.set_hexpand(true);
+    row.append(&spacer);
     row.append(clock);
     row
 }
@@ -1760,6 +1851,7 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
                     history: &app.history,
                     history_store: &app.history_store,
                     history_index: &app.history_index,
+                    clock_display: &app.clock_display,
                 },
             );
         });
@@ -1839,6 +1931,7 @@ struct RunView<'a> {
     history: &'a Rc<RefCell<crate::application::history::GameHistory>>,
     history_store: &'a Rc<RefCell<crate::adapters::history_store::HistoryStore>>,
     history_index: &'a Rc<std::cell::Cell<Option<usize>>>,
+    clock_display: &'a ClockView,
 }
 
 fn advance_run(run: &RunSlot, view: RunView<'_>) {
@@ -1854,6 +1947,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
         history,
         history_store,
         history_index,
+        clock_display,
     } = view;
     let taken = run.borrow_mut().take();
     let Some(mut current) = taken else {
@@ -1908,6 +2002,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
     let history = history.clone();
     let history_store = history_store.clone();
     let history_index = history_index.clone();
+    let clock_display = clock_display.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         loop {
             match receiver.try_recv() {
@@ -1917,6 +2012,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
                         session.show_external_position(position.clone());
                         session.replace_external_history(&history, position);
                     }
+                    clock_display.update(&session.borrow());
                     // The move list is a widget, so it must be rebuilt here;
                     // redrawing the board alone leaves it empty.
                     let empty = crate::application::review::Review::new();
