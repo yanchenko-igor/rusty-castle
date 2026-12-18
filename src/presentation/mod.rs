@@ -981,6 +981,29 @@ fn build_ui(app: &Application) {
         window: window.clone(),
     });
 
+    // Keep the board square and let it grow with the window. The fixed
+    // measurements cover the rail, panel, margins, header, move strip, clocks,
+    // and card padding; the rest is available for the board.
+    {
+        let board = app_state.board.clone();
+        let window = app_state.window.clone();
+        let last = Rc::new(std::cell::Cell::new(0i32));
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(150), move || {
+            if window.width() <= 0 || window.height() <= 0 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            let by_width = window.width() - 472;
+            let by_height = window.height() - 438;
+            let side = by_width.min(by_height).clamp(320, 760);
+            if last.get() != side {
+                last.set(side);
+                board.set_content_width(side);
+                board.set_content_height(side);
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+
     // Tick the clock once a second. The display is part of the board area, so
     // the timer lives here rather than inside the Play panel.
     {
@@ -1024,6 +1047,9 @@ fn build_ui(app: &Application) {
     let panel_stack = gtk::Stack::new();
     panel_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     panel_stack.set_valign(gtk::Align::Start);
+    // Use the active page's height, so a taller Analyze/Engines page does not
+    // make the Play setup scroll when it already fits.
+    panel_stack.set_vhomogeneous(false);
     panel_stack.add_named(&build_play_panel(&app_state), Some("play"));
     panel_stack.add_named(&build_analyze_panel(&app_state), Some("analyze"));
     panel_stack.add_named(&build_engines_panel(&app_state), Some("engines"));
