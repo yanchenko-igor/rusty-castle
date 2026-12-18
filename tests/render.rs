@@ -245,3 +245,63 @@ fn renders_every_piece_with_visible_geometry() {
     surface.write_to_png(&mut file).expect("write png");
     println!("wrote {}", path.display());
 }
+
+#[test]
+fn review_badges_show_their_marks_at_table_size() {
+    use rs_board::application::review::MoveQuality;
+
+    let icon = 24i32;
+    let radius = icon as f64 * 0.38;
+    let cx = icon as f64 / 2.0;
+    let cy = icon as f64 / 2.0;
+    let qualities = [
+        MoveQuality::Best,
+        MoveQuality::Excellent,
+        MoveQuality::Good,
+        MoveQuality::Forced,
+        MoveQuality::Inaccuracy,
+        MoveQuality::Mistake,
+        MoveQuality::Blunder,
+    ];
+    for quality in qualities {
+        let mut surface =
+            gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, icon, icon)
+                .expect("surface");
+        {
+            let cr = gtk4::cairo::Context::new(&surface).expect("context");
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.paint().expect("paint");
+            rs_board::presentation::board::draw_quality_badge(&cr, cx, cy, radius, quality);
+        }
+        surface.flush();
+
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
+        let mut light = 0;
+        for y in 0..icon as usize {
+            for x in 0..icon as usize {
+                let dx = x as f64 + 0.5 - cx;
+                let dy = y as f64 + 0.5 - cy;
+                if dx * dx + dy * dy > radius * radius {
+                    continue;
+                }
+                let offset = y * stride + x * 4;
+                let word = u32::from_ne_bytes([
+                    data[offset],
+                    data[offset + 1],
+                    data[offset + 2],
+                    data[offset + 3],
+                ]);
+                let (r, g, b) = ((word >> 16) & 0xff, (word >> 8) & 0xff, word & 0xff);
+                if r > 180 && g > 180 && b > 180 {
+                    light += 1;
+                }
+            }
+        }
+        drop(data);
+        assert!(
+            light >= 3,
+            "{quality:?} badge has no visible mark at table size ({light} light pixels)"
+        );
+    }
+}

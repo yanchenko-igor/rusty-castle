@@ -269,8 +269,11 @@ impl ReviewView {
         let mut white = Vec::new();
         let mut black = Vec::new();
         for (row, quality) in crate::application::review::CATEGORIES.iter().enumerate() {
-            let name = gtk::Label::new(Some(quality.title()));
-            name.set_xalign(0.0);
+            let name = gtk::Box::new(Orientation::Horizontal, 6);
+            name.append(&quality_badge(*quality));
+            let label = gtk::Label::new(Some(quality.title()));
+            label.set_xalign(0.0);
+            name.append(&label);
             let white_count = count_label();
             let black_count = count_label();
             table.attach(&name, 0, row as i32 + 1, 1, 1);
@@ -331,6 +334,20 @@ impl ReviewView {
         self.status.set_text("");
         self.table.set_visible(true);
     }
+}
+
+/// A small grade badge for a review-table row.
+fn quality_badge(quality: crate::application::review::MoveQuality) -> gtk::DrawingArea {
+    const ICON: i32 = 24;
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(ICON);
+    area.set_content_height(ICON);
+    area.set_tooltip_text(Some(quality.title()));
+    area.set_draw_func(move |_, cr, width, height| {
+        let radius = width.min(height) as f64 * 0.38;
+        board::draw_quality_badge(cr, width as f64 / 2.0, height as f64 / 2.0, radius, quality);
+    });
+    area
 }
 
 fn count_label() -> gtk::Label {

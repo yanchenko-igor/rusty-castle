@@ -99,10 +99,25 @@ fn draw_badge(
     let radius = cell * 0.17;
     let cx = file as f64 * cell + cell - radius - cell * 0.02;
     let cy = rank as f64 * cell + radius + cell * 0.02;
+    draw_quality_badge(cr, cx, cy, radius, quality);
+}
+
+/// Draws a grade badge of any size, centred at `(cx, cy)`.
+///
+/// The review table uses this for its small badges; the mark sizes scale with
+/// the radius, so the same drawing works at board and table sizes.
+pub fn draw_quality_badge(
+    cr: &gtk4::cairo::Context,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    quality: MoveQuality,
+) {
+    cr.save().ok();
 
     // A soft shadow keeps the badge readable over both light and dark squares.
     cr.set_source_rgba(0.0, 0.0, 0.0, 0.35);
-    cr.arc(cx, cy + 1.0, radius, 0.0, std::f64::consts::TAU);
+    cr.arc(cx, cy + radius * 0.08, radius, 0.0, std::f64::consts::TAU);
     let _ = cr.fill();
 
     let (r, g, b) = quality.color();
@@ -110,8 +125,12 @@ fn draw_badge(
     cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
     let _ = cr.fill();
 
-    // The mark itself, centred in the badge.
+    // Marks are defined in 45-grid units; a badge radius of 0.17 cell is the
+    // board's normal size, so scale from that.
+    let cell = radius / 0.17;
     draw_mark(cr, quality, cx, cy, cell);
+
+    cr.restore().ok();
 }
 
 /// Draws the grade's mark in white, centred in the badge.
