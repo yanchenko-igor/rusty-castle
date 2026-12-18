@@ -2317,11 +2317,17 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
 
         let default_for_analysis = defaults.analysis == Some(index);
         let default_for_opponent = defaults.opponent == Some(index);
-        let default_text = match (default_for_analysis, default_for_opponent) {
-            (true, true) => "DEFAULT",
-            (true, false) => "ANALYSIS DEFAULT",
-            (false, true) => "OPPONENT DEFAULT",
-            (false, false) => "Click to edit",
+        let default_covers_role = (default_for_analysis
+            && (default_for_opponent || preset.purpose == EnginePurpose::Analysis))
+            || (default_for_opponent && preset.purpose == EnginePurpose::Opponent);
+        let default_text = if default_covers_role {
+            "DEFAULT"
+        } else if default_for_analysis {
+            "ANALYSIS DEFAULT"
+        } else if default_for_opponent {
+            "OPPONENT DEFAULT"
+        } else {
+            "Click to edit"
         };
         let status = gtk::Label::new(Some(default_text));
         status.set_xalign(0.0);
