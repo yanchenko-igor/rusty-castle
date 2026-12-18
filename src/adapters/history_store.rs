@@ -196,6 +196,56 @@ impl HistoryStore {
         Ok(Some(Review::from_scores(&line.moves, &scores, &bests)))
     }
 
+    /// Removes games whose moves cannot be replayed from their start position.
+    ///
+    /// A game recorded with a missing opening (or otherwise incomplete move
+    /// list) can never be reviewed, so it only clutters the history. Returns
+    /// the labels of the removed games.
+    pub fn prune_unreplayable(&mut self) -> Result<Vec<String>, Error> {
+        let mut invalid: Vec<(i64, String)> = Vec::new();
+        {
+            let mut games = self
+                .conn
+                .prepare(
+                    "SELECT id, source, white, black, result, start_fen
+                     FROM games ORDER BY id",
+                )
+                .map_err(database_error)?;
+            let mut rows = games.query([]).map_err(database_error)?;
+            while let Some(row) = rows.next().map_err(database_error)? {
+                let id: i64 = row.get(0).map_err(database_error)?;
+                let moves = self.moves(id)?;
+                let start_fen: Option<String> = row.get(5).map_err(database_error)?;
+                if !moves.is_empty() && line_from_san(start_fen.as_deref(), &moves).is_ok() {
+                    continue;
+                }
+                let source: String = row.get(1).map_err(database_error)?;
+                let white: String = row.get(2).map_err(database_error)?;
+                let black: String = row.get(3).map_err(database_error)?;
+                let result: String = row.get(4).map_err(database_error)?;
+                invalid.push((
+                    id,
+                    format!(
+                        "{source}: {white} - {black}: {result} ({} moves)",
+                        moves.len()
+                    ),
+                ));
+            }
+        }
+        if invalid.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let transaction = self.conn.transaction().map_err(database_error)?;
+        for (id, _) in &invalid {
+            transaction
+                .execute("DELETE FROM games WHERE id = ?1", params![id])
+                .map_err(database_error)?;
+        }
+        transaction.commit().map_err(database_error)?;
+        Ok(invalid.into_iter().map(|(_, label)| label).collect())
+    }
+
     /// Replaces the stored history with `history` in one transaction.
     ///
     /// The in-memory history is the source of truth, and a failed write leaves

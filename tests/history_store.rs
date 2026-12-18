@@ -169,3 +169,51 @@ fn the_schema_exposes_moves_and_review_positions() {
     );
     let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
+
+#[test]
+fn pruning_removes_games_that_cannot_be_replayed() {
+    let mut store = HistoryStore::open_in_memory().expect("store");
+    let mut history = GameHistory::new();
+    history
+        .record(entry("Valid", &["e4", "e5"]))
+        .expect("record valid");
+    history
+        .record(entry("Broken", &["e5", "e4"]))
+        .expect("record broken");
+    store.save(&history).expect("save");
+
+    let removed = store.prune_unreplayable().expect("prune");
+    assert_eq!(removed.len(), 1, "{removed:?}");
+    assert!(removed[0].contains("Broken"), "{removed:?}");
+
+    let loaded = store.load().expect("load");
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded.get(0).expect("game").white, "Valid");
+}
+
+#[test]
+fn pruning_removes_the_review_with_the_game() {
+    let path = temp_path("prune-review");
+    let mut store = HistoryStore::open(&path).expect("open");
+    let mut history = GameHistory::new();
+    history
+        .record(entry("Valid", &["e4", "e5"]))
+        .expect("record valid");
+    let mut broken = entry("Broken", &["e5", "e4"]);
+    broken.review = Some(Review::default());
+    history.record(broken).expect("record broken");
+    store.save(&history).expect("save");
+
+    assert_eq!(store.prune_unreplayable().expect("prune").len(), 1);
+
+    let conn = rusqlite::Connection::open(&path).expect("raw connection");
+    let games: i64 = conn
+        .query_row("SELECT count(*) FROM games", [], |row| row.get(0))
+        .expect("games");
+    let reviews: i64 = conn
+        .query_row("SELECT count(*) FROM reviews", [], |row| row.get(0))
+        .expect("reviews");
+    assert_eq!(games, 1);
+    assert_eq!(reviews, 0);
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
