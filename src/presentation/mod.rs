@@ -2054,7 +2054,7 @@ fn build_engines_screen(app: &Rc<App>) -> gtk::Box {
         let screen = screen.clone();
         add.connect_clicked(move |_| {
             app.add_preset();
-            rebuild_engine_screen(&app, &screen);
+            schedule_engine_refresh(&app, &screen);
         });
     }
     rebuild_engine_screen(app, &screen);
@@ -2064,6 +2064,18 @@ fn build_engines_screen(app: &Rc<App>) -> gtk::Box {
 fn rebuild_engine_screen(app: &Rc<App>, screen: &Rc<EngineScreen>) {
     rebuild_preset_list(app, screen);
     rebuild_preset_detail(app, screen);
+}
+
+/// Rebuilds the Engines screen after the current GTK event has finished.
+///
+/// Preset cards and the delete button destroy themselves when the screen is
+/// rebuilt. Doing that inside their own signal handler can tear down a focused
+/// widget or its Wayland input state mid-event; deferring to an idle callback
+/// keeps the widget hierarchy stable until the event is complete.
+fn schedule_engine_refresh(app: &Rc<App>, screen: &Rc<EngineScreen>) {
+    let app = app.clone();
+    let screen = screen.clone();
+    gtk::glib::idle_add_local_once(move || rebuild_engine_screen(&app, &screen));
 }
 
 fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
@@ -2134,7 +2146,7 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         let screen_for_click = screen.clone();
         card.connect_clicked(move |_| {
             app.apply_preset(index);
-            rebuild_engine_screen(&app, &screen_for_click);
+            schedule_engine_refresh(&app, &screen_for_click);
         });
         screen.list.append(&card);
     }
@@ -2182,14 +2194,14 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
     {
         let app = app.clone();
         let screen = screen.clone();
-        name_entry.connect_activate(move |_| rebuild_preset_list(&app, &screen));
+        name_entry.connect_activate(move |_| schedule_engine_refresh(&app, &screen));
     }
     {
         let app = app.clone();
         let screen = screen.clone();
         delete.connect_clicked(move |_| {
             app.remove_preset(index);
-            rebuild_engine_screen(&app, &screen);
+            schedule_engine_refresh(&app, &screen);
         });
     }
 
@@ -2209,7 +2221,7 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
     {
         let app = app.clone();
         let screen = screen.clone();
-        command_entry.connect_activate(move |_| rebuild_preset_list(&app, &screen));
+        command_entry.connect_activate(move |_| schedule_engine_refresh(&app, &screen));
     }
 
     // Search depth.
@@ -2275,10 +2287,19 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
             match EngineSession::launch(binary, &args, Protocol::Uci) {
                 Ok(mut session) => {
                     let available = session.read_options();
-                    build_option_rows(&app, &options_box, &available);
                     let _ = session.shutdown();
-                    app.save_engine_settings();
-                    status.set_text(&format!("loaded {} option(s)", available.options().len()));
+                    let count = available.options().len();
+                    let app = app.clone();
+                    let options_box = options_box.clone();
+                    let status = status.clone();
+                    // Defer rebuilding the option widgets until the click has
+                    // finished; destroying a focused control mid-event can
+                    // break the Wayland input state.
+                    gtk::glib::idle_add_local_once(move || {
+                        build_option_rows(&app, &options_box, &available);
+                        app.save_engine_settings();
+                        status.set_text(&format!("loaded {count} option(s)"));
+                    });
                 }
                 Err(error) => status.set_text(&format!("engine: {error}")),
             }
