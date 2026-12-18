@@ -484,6 +484,8 @@ struct App {
     engine_presets: Rc<RefCell<Vec<crate::adapters::engine_settings::EnginePreset>>>,
     /// The preset used by default.
     default_preset: Rc<std::cell::Cell<usize>>,
+    /// The engine options advertised for the active command.
+    engine_available: Rc<RefCell<Option<(String, crate::application::engine_options::OptionSet)>>>,
     /// The tournament Run button, re-enabled when a game ends.
     run_button: gtk::Button,
     /// Standings and finished games, shown after each game.
@@ -759,6 +761,15 @@ impl App {
         // If the computer owns the side to move, let it open the game.
         if opponent_computer && human_side == Side::Black {
             self.ask_engine();
+        }
+    }
+
+    /// Starts the configured engine if it is not already running.
+    fn ensure_engine(&self) -> Result<(), String> {
+        if self.engine.borrow().is_some() {
+            Ok(())
+        } else {
+            self.start_engine()
         }
     }
 
@@ -1072,6 +1083,7 @@ fn build_ui(app: &Application) {
         engine_settings: Rc::new(RefCell::new(engine_store)),
         engine_presets: Rc::new(RefCell::new(engine_presets)),
         default_preset: Rc::new(std::cell::Cell::new(default_preset)),
+        engine_available: Rc::new(RefCell::new(None)),
         run_button: run_button.clone(),
         results: results.clone(),
         games_list: games_list.clone(),
@@ -1925,10 +1937,15 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     panel.append(&output);
 
     {
+        let app = app.clone();
         let session = app.session.clone();
         let engine = app.engine.clone();
         let status = app.status.clone();
         analyse_button.connect_clicked(move |_| {
+            if let Err(error) = app.ensure_engine() {
+                status.set_text(&format!("engine: {error}"));
+                return;
+            }
             let position = session.borrow().inspected_position().clone();
             let fen = position.fen();
             {
@@ -2078,6 +2095,55 @@ fn schedule_engine_refresh(app: &Rc<App>, screen: &Rc<EngineScreen>) {
     gtk::glib::idle_add_local_once(move || rebuild_engine_screen(&app, &screen));
 }
 
+/// Reads the selected engine's advertised options in the background.
+///
+/// The probe runs off the GTK thread and only rebuilds the options table once
+/// the result is ready, so selecting an engine never freezes the window.
+fn probe_engine_options(app: &Rc<App>, screen: &Rc<EngineScreen>) {
+    let command = app.engine_command.borrow().trim().to_owned();
+    if command.is_empty() {
+        return;
+    }
+    let probe_command = command.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = (|| -> Result<crate::application::engine_options::OptionSet, String> {
+            let mut parts = probe_command.split_whitespace();
+            let binary = parts.next().ok_or("empty command")?;
+            let args: Vec<&str> = parts.collect();
+            let mut session = EngineSession::launch(binary, &args, Protocol::Uci)
+                .map_err(|error| error.to_string())?;
+            let available = session.read_options();
+            let _ = session.shutdown();
+            Ok(available)
+        })();
+        let _ = sender.send(result);
+    });
+
+    let app = app.clone();
+    let screen = screen.clone();
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || match receiver
+        .try_recv()
+    {
+        Ok(Ok(available)) => {
+            if app.engine_command.borrow().trim() == command {
+                *app.engine_available.borrow_mut() = Some((command.clone(), available));
+                schedule_engine_refresh(&app, &screen);
+            }
+            gtk::glib::ControlFlow::Break
+        }
+        Ok(Err(error)) => {
+            app.status.set_text(&format!("engine options: {error}"));
+            gtk::glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            app.status.set_text("engine options: reader stopped");
+            gtk::glib::ControlFlow::Break
+        }
+    });
+}
+
 fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
     while let Some(child) = screen.list.first_child() {
         screen.list.remove(&child);
@@ -2147,6 +2213,7 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         card.connect_clicked(move |_| {
             app.apply_preset(index);
             schedule_engine_refresh(&app, &screen_for_click);
+            probe_engine_options(&app, &screen_for_click);
         });
         screen.list.append(&card);
     }
@@ -2221,7 +2288,10 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
     {
         let app = app.clone();
         let screen = screen.clone();
-        command_entry.connect_activate(move |_| schedule_engine_refresh(&app, &screen));
+        command_entry.connect_activate(move |_| {
+            schedule_engine_refresh(&app, &screen);
+            probe_engine_options(&app, &screen);
+        });
     }
 
     // Search depth.
@@ -2244,113 +2314,37 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         });
     }
 
-    // Options.
-    let options_row = gtk::Box::new(Orientation::Horizontal, 8);
-    let options_title = section_label("OPTIONS");
-    options_title.set_hexpand(true);
-    options_row.append(&options_title);
-    let load = gtk::Button::with_label("Load options");
-    options_row.append(&load);
-    screen.detail.append(&options_row);
+    // Options are discovered in the background when the preset is selected.
+    screen.detail.append(&section_label("OPTIONS"));
     let options_box = gtk::Box::new(Orientation::Vertical, 4);
     screen.detail.append(&options_box);
-    let options_hint = gtk::Label::new(Some("Load the engine to read its advertised UCI options."));
+    let options_hint = gtk::Label::new(Some(
+        "Select this engine to read its advertised UCI options.",
+    ));
     options_hint.set_xalign(0.0);
     options_hint.set_wrap(true);
     options_hint.add_css_class("dim-label");
-    screen.detail.append(&options_hint);
 
-    let engine_status = gtk::Label::new(Some(if app.engine.borrow().is_some() {
-        "Engine running"
+    let available = app.engine_available.borrow().clone();
+    let command = app.engine_command.borrow().clone();
+    if let Some((cached_command, set)) = available
+        && cached_command == command
+    {
+        build_option_rows(app, &options_box, &set);
     } else {
-        "No engine running"
-    }));
-    engine_status.set_xalign(0.0);
-    engine_status.set_hexpand(true);
-    engine_status.add_css_class("dim-label");
-    {
-        let app = app.clone();
-        let status = engine_status.clone();
-        let command_entry = command_entry.clone();
-        let options_box = options_box.clone();
-        load.connect_clicked(move |_| {
-            let text = command_entry.text().to_string();
-            if text.trim().is_empty() {
-                status.set_text("configure an engine command first");
-                return;
-            }
-            let mut parts = text.split_whitespace();
-            let Some(binary) = parts.next() else {
-                return;
-            };
-            let args: Vec<&str> = parts.collect();
-            match EngineSession::launch(binary, &args, Protocol::Uci) {
-                Ok(mut session) => {
-                    let available = session.read_options();
-                    let _ = session.shutdown();
-                    let count = available.options().len();
-                    let app = app.clone();
-                    let options_box = options_box.clone();
-                    let status = status.clone();
-                    // Defer rebuilding the option widgets until the click has
-                    // finished; destroying a focused control mid-event can
-                    // break the Wayland input state.
-                    gtk::glib::idle_add_local_once(move || {
-                        build_option_rows(&app, &options_box, &available);
-                        app.save_engine_settings();
-                        status.set_text(&format!("loaded {count} option(s)"));
-                    });
-                }
-                Err(error) => status.set_text(&format!("engine: {error}")),
-            }
-        });
+        screen.detail.append(&options_hint);
     }
 
-    // Engine lifecycle for analysis.
-    let actions = gtk::Box::new(Orientation::Horizontal, 6);
-    let start = gtk::Button::with_label("Start engine");
-    start.add_css_class("primary");
-    start.set_sensitive(app.engine.borrow().is_none());
-    let stop = gtk::Button::with_label("Stop engine");
-    stop.set_sensitive(app.engine.borrow().is_some());
-    actions.append(&start);
-    actions.append(&stop);
-    actions.append(&engine_status);
-    screen.detail.append(&actions);
-
-    {
-        let app = app.clone();
-        let status = engine_status.clone();
-        let start_button = start.clone();
-        let stop_button = stop.clone();
-        start.connect_clicked(move |_| match app.start_engine() {
-            Ok(()) => {
-                status.set_text("Engine running");
-                start_button.set_sensitive(false);
-                stop_button.set_sensitive(true);
-            }
-            Err(error) => {
-                status.set_text(&format!("engine: {error}"));
-                start_button.set_sensitive(app.engine.borrow().is_none());
-                stop_button.set_sensitive(app.engine.borrow().is_some());
-            }
-        });
-    }
-    {
-        let app = app.clone();
-        let status = engine_status.clone();
-        let start_button = start.clone();
-        let stop_button = stop.clone();
-        stop.connect_clicked(move |_| {
-            app.stop_engine();
-            status.set_text("No engine running");
-            start_button.set_sensitive(true);
-            stop_button.set_sensitive(false);
-        });
-    }
+    let note = gtk::Label::new(Some(
+        "Engines start automatically when a game or an analysis needs one.",
+    ));
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim-label");
+    screen.detail.append(&note);
 }
 
-/// The move strip: navigation and the move list, always in the same place./// The move strip: navigation and the move list, always in the same place.
+/// The move strip: navigation and the move list, always in the same place.
 fn build_move_strip(app: &Rc<App>) -> gtk::Box {
     let strip = gtk::Box::new(Orientation::Vertical, 6);
     strip.add_css_class("move-strip");
