@@ -105,3 +105,39 @@ fn gm03_side_other_alternates() {
     assert_eq!(Side::White.other(), Side::Black);
     assert_eq!(Side::Black.other(), Side::White);
 }
+
+#[test]
+fn gm03_time_controls_have_readable_labels() {
+    assert_eq!(TimeControl::incremental(300, 0).label(), "5 min");
+    assert_eq!(TimeControl::incremental(180, 2).label(), "3 + 2");
+    assert_eq!(TimeControl::incremental(900, 10).label(), "15 + 10");
+    assert_eq!(TimeControl::per_move(86_400).label(), "1 day");
+    assert_eq!(TimeControl::per_move(3 * 86_400).label(), "3 days");
+}
+
+#[test]
+fn gm03_time_controls_report_their_starting_time() {
+    assert_eq!(
+        TimeControl::incremental(300, 2).starting_time(),
+        Duration::from_secs(300)
+    );
+    assert_eq!(
+        TimeControl::per_move(60).starting_time(),
+        Duration::from_secs(60)
+    );
+}
+
+#[test]
+fn gm03_time_controls_round_trip_through_keys() {
+    let controls = [
+        TimeControl::incremental(300, 0),
+        TimeControl::incremental(180, 2),
+        TimeControl::per_move(86_400),
+    ];
+    for control in controls {
+        assert_eq!(TimeControl::from_key(&control.to_key()), Some(control));
+    }
+    assert_eq!(TimeControl::from_key("permove"), None);
+    assert_eq!(TimeControl::from_key("incremental:1"), None);
+    assert_eq!(TimeControl::from_key("wat:1"), None);
+}

@@ -32,6 +32,92 @@ impl Side {
     }
 }
 
+impl TimeControl {
+    /// An incremental control from seconds.
+    pub fn incremental(base_secs: u64, increment_secs: u64) -> Self {
+        Self::Incremental {
+            base: Duration::from_secs(base_secs),
+            increment: Duration::from_secs(increment_secs),
+        }
+    }
+
+    /// A fixed allowance per move from seconds.
+    pub fn per_move(secs: u64) -> Self {
+        Self::PerMove(Duration::from_secs(secs))
+    }
+
+    /// The time both players start with.
+    pub fn starting_time(self) -> Duration {
+        match self {
+            Self::Incremental { base, .. } => base,
+            Self::PerMove(allowance) => allowance,
+        }
+    }
+
+    /// Encodes the control for the preferences file.
+    pub fn to_key(self) -> String {
+        match self {
+            Self::Incremental { base, increment } => {
+                format!("incremental:{}:{}", base.as_secs(), increment.as_secs())
+            }
+            Self::PerMove(allowance) => format!("permove:{}", allowance.as_secs()),
+        }
+    }
+
+    /// Reads a control written by [`TimeControl::to_key`].
+    pub fn from_key(text: &str) -> Option<Self> {
+        let mut parts = text.split(':');
+        match parts.next()? {
+            "incremental" => {
+                let base = parts.next()?.parse().ok()?;
+                let increment = parts.next()?.parse().ok()?;
+                if parts.next().is_some() {
+                    return None;
+                }
+                Some(Self::incremental(base, increment))
+            }
+            "permove" => {
+                let seconds = parts.next()?.parse().ok()?;
+                if parts.next().is_some() {
+                    return None;
+                }
+                Some(Self::per_move(seconds))
+            }
+            _ => None,
+        }
+    }
+
+    /// A compact label such as `5 min`, `3 + 2` or `1 day`.
+    pub fn label(self) -> String {
+        match self {
+            Self::Incremental { base, increment } => {
+                let base = base.as_secs();
+                let increment = increment.as_secs();
+                if increment > 0 {
+                    format!("{} + {}", base / 60, increment)
+                } else if base >= 86_400 {
+                    format!("{} day", base / 86_400)
+                } else {
+                    format!("{} min", base / 60)
+                }
+            }
+            Self::PerMove(allowance) => {
+                let seconds = allowance.as_secs();
+                if seconds >= 86_400 {
+                    let days = seconds / 86_400;
+                    if days == 1 {
+                        "1 day".to_owned()
+                    } else {
+                        format!("{days} days")
+                    }
+                } else {
+                    format!("{} min", seconds / 60)
+                }
+            }
+        }
+    }
+}
+
 /// A running clock for both sides.
 #[derive(Clone, Debug)]
 pub struct Clock {

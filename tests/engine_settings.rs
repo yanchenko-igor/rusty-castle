@@ -114,3 +114,21 @@ fn saving_again_replaces_stale_option_values() {
     assert_eq!(settings.options.get("Threads"), None);
     let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
+
+#[test]
+fn the_last_used_time_control_is_remembered() {
+    let path = temp_path("time-control");
+    let mut store = EngineSettingsStore::open(&path).expect("open");
+    store.save(&settings()).expect("save engine");
+    store
+        .save_time_control("incremental:180:2")
+        .expect("save time");
+
+    let reopened = EngineSettingsStore::open(&path).expect("reopen");
+    assert_eq!(
+        reopened.time_control().as_deref(),
+        Some("incremental:180:2")
+    );
+    assert_eq!(reopened.settings(), settings());
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}

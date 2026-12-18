@@ -13,10 +13,21 @@ pub fn square_name(index: usize) -> String {
     format!("{file}{rank}")
 }
 
-/// Formats a clock duration as `mm:ss`.
+/// Formats a clock duration as `mm:ss`, `h:mm:ss` or `Nd`.
 pub fn format_duration(duration: std::time::Duration) -> String {
     let total = duration.as_secs();
-    format!("{:02}:{:02}", total / 60, total % 60)
+    if total >= 86_400 {
+        format!("{}d", total / 86_400)
+    } else if total >= 3_600 {
+        format!(
+            "{}:{:02}:{:02}",
+            total / 3_600,
+            (total % 3_600) / 60,
+            total % 60
+        )
+    } else {
+        format!("{:02}:{:02}", total / 60, total % 60)
+    }
 }
 
 /// Cycles a square through empty, white pieces, then black pieces.

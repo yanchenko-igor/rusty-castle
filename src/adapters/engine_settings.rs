@@ -18,6 +18,8 @@ pub const COMMAND_KEY: &str = "engine.command";
 pub const DEPTH_KEY: &str = "engine.depth";
 /// Prefix for one engine option value, followed by the option name.
 const OPTION_PREFIX: &str = "engine.option.";
+/// Preference key for the last used play time control.
+pub const TIME_CONTROL_KEY: &str = "play.time_control";
 
 /// The engine configuration that survives restarts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +92,17 @@ impl EngineSettingsStore {
             depth,
             options,
         }
+    }
+
+    /// A previously stored play time control, if any.
+    pub fn time_control(&self) -> Option<String> {
+        self.preferences.get(TIME_CONTROL_KEY).map(str::to_owned)
+    }
+
+    /// Stores the last used play time control.
+    pub fn save_time_control(&mut self, value: &str) -> Result<(), Error> {
+        self.preferences.set(TIME_CONTROL_KEY, value);
+        self.preferences.save(&self.path)
     }
 
     /// Saves the engine settings, leaving other preferences untouched.

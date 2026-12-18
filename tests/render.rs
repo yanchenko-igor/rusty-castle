@@ -16,7 +16,7 @@ fn renders_starting_position_to_png() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // Exercise the real drawing path, including coordinates.
-    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, None, None);
+    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, None, None, false);
 
     surface.flush();
     let path = std::env::temp_dir().join("rs-board-start.png");
@@ -37,7 +37,7 @@ fn renders_selected_square_with_highlights() {
     let cr = gtk4::cairo::Context::new(&surface).expect("context");
 
     // e2 is index 52 in board order.
-    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, Some(52), None);
+    rs_board::presentation::board::draw_board(&cr, 480, 480, &session, Some(52), None, false);
 
     surface.flush();
     let path = std::env::temp_dir().join("rs-board-selected.png");
@@ -71,6 +71,7 @@ fn renders_a_review_badge_on_the_destination_square() {
         &session,
         None,
         Some((index, MoveQuality::Blunder)),
+        false,
     );
 
     surface.flush();
@@ -97,6 +98,7 @@ fn renders_a_badge_on_a_top_rank_square() {
         &session,
         None,
         Some((7, MoveQuality::Blunder)),
+        false,
     );
 
     surface.flush();
@@ -120,6 +122,7 @@ fn badge_light_pixels(quality: rs_board::application::review::MoveQuality, squar
             &session,
             None,
             Some((square, quality)),
+            false,
         );
     }
     surface.flush();
@@ -304,4 +307,34 @@ fn review_badges_show_their_marks_at_table_size() {
             "{quality:?} badge has no visible mark at table size ({light} light pixels)"
         );
     }
+}
+
+#[test]
+fn renders_a_flipped_board_with_a_badge() {
+    use rs_board::application::review::{MoveQuality, destination_index};
+
+    let mut session = Session::default();
+    session.play_san_move("e4").expect("e4");
+    session.play_san_move("e5").expect("e5");
+    session.inspect_ply(2).expect("inspect");
+
+    let surface =
+        gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 480, 480).expect("surface");
+    let cr = gtk4::cairo::Context::new(&surface).expect("context");
+    let index = destination_index("e7e5").expect("destination");
+    rs_board::presentation::board::draw_board(
+        &cr,
+        480,
+        480,
+        &session,
+        None,
+        Some((index, MoveQuality::Blunder)),
+        true,
+    );
+
+    surface.flush();
+    let path = std::env::temp_dir().join("rs-board-flipped.png");
+    let mut file = std::fs::File::create(&path).expect("create png");
+    surface.write_to_png(&mut file).expect("write png");
+    println!("wrote {}", path.display());
 }

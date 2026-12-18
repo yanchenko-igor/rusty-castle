@@ -43,6 +43,7 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Engine analysis: score, depth, and principal variations bound to their position
 - Move annotations: comments and numeric annotation glyphs
 - Training mode: guess the move with navigation disabled
+- Play setup: human or computer opponent, White/Black/Random side with a flipped board, and bullet/blitz/rapid/daily time-control presets; Start game launches the engine and clock
 - Clocks: incremental and per-move, stopping on game end
 - Engine command, depth, and UCI option values persisted across sessions
 - Game history, moves, and reviews stored in a local SQLite database; PGN import/export preserved

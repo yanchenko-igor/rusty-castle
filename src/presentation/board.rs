@@ -25,6 +25,7 @@ pub fn draw_board(
     session: &Session,
     selected: Option<usize>,
     badge: Option<(usize, MoveQuality)>,
+    flipped: bool,
 ) {
     let size = width.min(height) as f64;
     let cell = size / 8.0;
@@ -61,28 +62,25 @@ pub fn draw_board(
     {
         cr.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.24);
         for index in [from, to] {
-            let file = (index % 8) as f64;
-            let rank = (index / 8) as f64;
-            cr.rectangle(file * cell, rank * cell, cell, cell);
+            let (file, rank) = screen_square(index, flipped);
+            cr.rectangle(file as f64 * cell, rank as f64 * cell, cell, cell);
             let _ = cr.fill();
         }
     }
 
     // Highlight the selected square and its legal destinations.
     if let Some(from) = selected {
-        let file = (from % 8) as f64;
-        let rank = (from / 8) as f64;
+        let (file, rank) = screen_square(from, flipped);
         cr.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.42);
-        cr.rectangle(file * cell, rank * cell, cell, cell);
+        cr.rectangle(file as f64 * cell, rank as f64 * cell, cell, cell);
         let _ = cr.fill();
 
         for target in session.legal_targets(from) {
-            let file = (target % 8) as f64;
-            let rank = (target / 8) as f64;
+            let (file, rank) = screen_square(target, flipped);
             cr.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.65);
             cr.arc(
-                file * cell + cell / 2.0,
-                rank * cell + cell / 2.0,
+                file as f64 * cell + cell / 2.0,
+                rank as f64 * cell + cell / 2.0,
                 cell * 0.16,
                 0.0,
                 std::f64::consts::TAU,
@@ -95,8 +93,7 @@ pub fn draw_board(
         let Some((letter, white)) = piece else {
             continue;
         };
-        let file = index % 8;
-        let rank = index / 8;
+        let (file, rank) = screen_square(index, flipped);
         pieces::draw_piece(
             cr,
             *letter,
@@ -110,9 +107,10 @@ pub fn draw_board(
     // The grade of the move just played sits in the corner of its destination
     // square, the way review tools mark a move on the board. Coordinates are
     // drawn first so the badge stays on top of them.
-    draw_coordinates(cr, cell, badge.map(|(index, _)| index));
+    draw_coordinates(cr, cell, badge.map(|(index, _)| index), flipped);
     if let Some((index, quality)) = badge {
-        draw_badge(cr, index % 8, index / 8, cell, quality);
+        let (file, rank) = screen_square(index, flipped);
+        draw_badge(cr, file, rank, cell, quality);
     }
 
     cr.restore().ok();
@@ -269,12 +267,27 @@ fn uci_square(file: u8, rank: u8) -> Option<usize> {
     Some((7 - rank) as usize * 8 + file as usize)
 }
 
+/// The screen `(file, rank)` of a board index, honouring the board flip.
+fn screen_square(index: usize, flipped: bool) -> (usize, usize) {
+    let file = index % 8;
+    let rank = index / 8;
+    if flipped {
+        (7 - file, 7 - rank)
+    } else {
+        (file, rank)
+    }
+}
+
 /// Draws file letters along the top and rank numbers along the left edge.
 ///
 /// The file letter of `badge` is skipped when the badge sits on a top-rank
 /// square, because both would occupy the same corner.
-fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64, badge: Option<usize>) {
-    cr.set_font_size(cell * 0.20);
+fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64, badge: Option<usize>, flipped: bool) {
+    let badge = badge.map(|index| {
+        let (file, rank) = screen_square(index, flipped);
+        rank * 8 + file
+    });
+    cr.set_font_size(cell * 0.22);
     cr.select_font_face(
         "Sans",
         gtk4::cairo::FontSlant::Normal,
@@ -287,7 +300,8 @@ fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64, badge: Option<usize>) 
         if badge == Some(file) {
             continue;
         }
-        let letter = (b'a' + file as u8) as char;
+        let board_file = if flipped { 7 - file } else { file };
+        let letter = (b'a' + board_file as u8) as char;
         let text = letter.to_string();
         let extents = cr.text_extents(&text).expect("text extents");
         let x = file as f64 * cell + cell - extents.width() - cell * 0.06;
@@ -304,7 +318,7 @@ fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64, badge: Option<usize>) 
 
     // Rank numbers sit in the top-left corner of each left-file square.
     for rank in 0..8 {
-        let number = (8 - rank) as u8;
+        let number = if flipped { rank + 1 } else { 8 - rank } as u8;
         let text = number.to_string();
         let x = cell * 0.06;
         let y = rank as f64 * cell + cell * 0.22;

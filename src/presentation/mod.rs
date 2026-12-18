@@ -18,6 +18,7 @@ use gtk::{Application, ApplicationWindow, DrawingArea, ListBox, Orientation, Scr
 
 use crate::adapters::engines::Protocol;
 use crate::application::Session;
+use crate::application::clock::TimeControl;
 use crate::application::engine_session::EngineSession;
 
 use helpers::{ask_promotion, cycle_piece, format_duration, square_name};
@@ -37,58 +38,73 @@ pub fn run() -> gtk::glib::ExitCode {
     app.run()
 }
 
-/// The two clocks and captured material beside the board.
+/// The clocks and captured material for the two sides of the board.
 ///
-/// Black's row is above the board, white's below it.
+/// The top row is Black's normally and White's when the board is flipped.
 #[derive(Clone)]
 struct ClockView {
-    white: gtk::Label,
-    black: gtk::Label,
-    white_captured: CapturedView,
-    black_captured: CapturedView,
+    top: gtk::Label,
+    bottom: gtk::Label,
+    top_captured: CapturedView,
+    bottom_captured: CapturedView,
 }
 
 impl ClockView {
     fn new() -> Self {
-        let white = clock_label();
-        white.set_tooltip_text(Some("White's clock"));
-        let black = clock_label();
-        black.set_tooltip_text(Some("Black's clock"));
+        let top = clock_label();
+        top.set_tooltip_text(Some("Opponent's clock"));
+        let bottom = clock_label();
+        bottom.set_tooltip_text(Some("Your clock"));
         Self {
-            white,
-            black,
-            // White's row shows the black pieces White has taken, and the
-            // black row shows the white pieces Black has taken.
-            white_captured: CapturedView::new(false),
-            black_captured: CapturedView::new(true),
+            top,
+            bottom,
+            top_captured: CapturedView::new(),
+            bottom_captured: CapturedView::new(),
         }
     }
 
     /// Shows the remaining time, whose turn it is, and the captures.
     ///
-    /// With no clock, both labels show the default 5+0 control, dimmed.
-    fn update(&self, session: &Session) {
+    /// With no clock, both labels preview the selected time control.
+    fn update(&self, session: &Session, flipped: bool, control: TimeControl) {
         use crate::application::clock::Side;
 
+        let top_side = if flipped { Side::White } else { Side::Black };
+        let bottom_side = top_side.other();
         let taken = crate::application::material::captured(session);
-        self.white_captured.update(&taken.white, taken.white_lead());
-        self.black_captured.update(&taken.black, taken.black_lead());
+
+        let (top_pieces, top_lead) = if top_side == Side::White {
+            (&taken.white, taken.white_lead())
+        } else {
+            (&taken.black, taken.black_lead())
+        };
+        let (bottom_pieces, bottom_lead) = if bottom_side == Side::White {
+            (&taken.white, taken.white_lead())
+        } else {
+            (&taken.black, taken.black_lead())
+        };
+        self.top_captured.set_piece_white(top_side != Side::White);
+        self.bottom_captured
+            .set_piece_white(bottom_side != Side::White);
+        self.top_captured.update(top_pieces, top_lead);
+        self.bottom_captured.update(bottom_pieces, bottom_lead);
 
         let Some(clock) = session.clock() else {
-            show_clock(&self.white, "05:00", false);
-            show_clock(&self.black, "05:00", false);
+            let preview = format_duration(control.starting_time());
+            show_clock(&self.top, &preview, false);
+            show_clock(&self.bottom, &preview, false);
             return;
         };
         let running = clock.is_running();
         show_clock(
-            &self.white,
-            &format_duration(clock.remaining(Side::White)),
-            running && clock.turn() == Side::White,
+            &self.top,
+            &format_duration(clock.remaining(top_side)),
+            running && clock.turn() == top_side,
         );
         show_clock(
-            &self.black,
-            &format_duration(clock.remaining(Side::Black)),
-            running && clock.turn() == Side::Black,
+            &self.bottom,
+            &format_duration(clock.remaining(bottom_side)),
+            running && clock.turn() == bottom_side,
         );
     }
 }
@@ -104,6 +120,7 @@ struct CapturedView {
     area: gtk::DrawingArea,
     points: gtk::Label,
     state: Rc<RefCell<CaptureState>>,
+    piece_white: Rc<std::cell::Cell<bool>>,
 }
 
 #[derive(Default)]
@@ -142,19 +159,15 @@ fn capture_width(pieces: &[char]) -> i32 {
 }
 
 impl CapturedView {
-    /// `piece_white` is the colour of the captured pieces drawn here: white
-    /// pieces on Black's row, black pieces on White's row.
-    fn new(piece_white: bool) -> Self {
+    fn new() -> Self {
         let area = gtk::DrawingArea::new();
         area.set_content_height(CAPTURE_ICON);
         area.set_content_width(0);
-        area.set_tooltip_text(Some(if piece_white {
-            "White pieces captured by Black"
-        } else {
-            "Black pieces captured by White"
-        }));
+        area.set_tooltip_text(Some("Captured pieces"));
         let state = Rc::new(RefCell::new(CaptureState::default()));
+        let piece_white = Rc::new(std::cell::Cell::new(false));
         let draw_state = state.clone();
+        let draw_piece_white = piece_white.clone();
         area.set_draw_func(move |_, cr, _, _| {
             let state = draw_state.borrow();
             if state.pieces.is_empty() {
@@ -178,7 +191,7 @@ impl CapturedView {
                     pieces::draw_piece(
                         cr,
                         *letter,
-                        piece_white,
+                        draw_piece_white.get(),
                         x + index as f64 * step,
                         0.0,
                         size,
@@ -194,6 +207,15 @@ impl CapturedView {
             area,
             points,
             state,
+            piece_white,
+        }
+    }
+
+    /// Sets the colour of the captured pieces shown in this row.
+    fn set_piece_white(&self, white: bool) {
+        if self.piece_white.get() != white {
+            self.piece_white.set(white);
+            self.area.queue_draw();
         }
     }
 
@@ -227,7 +249,7 @@ fn clock_label() -> gtk::Label {
     label.add_css_class("title-2");
     label.add_css_class("dim-label");
     label.add_css_class("clock-pill");
-    label.set_width_chars(6);
+    label.set_width_chars(8);
     label
 }
 
@@ -389,6 +411,35 @@ fn count_label() -> gtk::Label {
     label
 }
 
+/// The side the user wants to play in the next game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SideChoice {
+    White,
+    Black,
+    Random,
+}
+
+impl SideChoice {
+    fn resolve(self) -> crate::application::clock::Side {
+        use crate::application::clock::Side;
+        match self {
+            Self::White => Side::White,
+            Self::Black => Side::Black,
+            Self::Random => {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|elapsed| elapsed.subsec_nanos())
+                    .unwrap_or_default();
+                if nanos.is_multiple_of(2) {
+                    Side::White
+                } else {
+                    Side::Black
+                }
+            }
+        }
+    }
+}
+
 /// Shared state the views read and write.
 struct App {
     session: Shared,
@@ -436,6 +487,16 @@ struct App {
     review: Rc<RefCell<crate::application::review::Review>>,
     /// The clocks drawn above and below the board.
     clock_display: ClockView,
+    /// Whether the board is shown from Black's side.
+    flipped: Rc<std::cell::Cell<bool>>,
+    /// Whether the opponent is played by the engine.
+    opponent_computer: Rc<std::cell::Cell<bool>>,
+    /// The side the user chose for the next game.
+    side_choice: Rc<std::cell::Cell<SideChoice>>,
+    /// The selected time control.
+    time_control: Rc<std::cell::Cell<TimeControl>>,
+    /// The selected variant profile index.
+    variant_index: Rc<std::cell::Cell<usize>>,
     window: ApplicationWindow,
 }
 
@@ -444,7 +505,8 @@ impl App {
     fn refresh(&self) {
         let (status_text, history, inspected) = {
             let session = self.session.borrow();
-            self.clock_display.update(&session);
+            self.clock_display
+                .update(&session, self.flipped.get(), self.time_control.get());
             (
                 session.status_text(),
                 session
@@ -471,6 +533,12 @@ impl App {
             options: self.engine_options.borrow().clone(),
         };
         let _ = self.engine_settings.borrow_mut().save(&settings);
+    }
+
+    /// Persists the last used play time control.
+    fn save_time_control(&self) {
+        let value = self.time_control.get().to_key();
+        let _ = self.engine_settings.borrow_mut().save_time_control(&value);
     }
 
     /// Plays a move from the entry box or a board click.
@@ -502,6 +570,8 @@ impl App {
                             history_store: &self.history_store,
                             history_index: &self.history_index,
                             clock_display: &self.clock_display,
+                            flipped: &self.flipped,
+                            time_control: &self.time_control,
                         },
                     );
                 }
@@ -533,9 +603,110 @@ impl App {
                 }
                 self.refresh();
                 self.record_if_finished();
-                self.ask_engine();
+                if self.opponent_computer.get() {
+                    self.ask_engine();
+                }
             }
             Err(error) => self.status.set_text(&format!("{error}")),
+        }
+    }
+
+    /// Starts a fresh game from the Play setup choices.
+    fn start_game(&self) {
+        use crate::application::clock::Side;
+
+        let opponent_computer = self.opponent_computer.get();
+        let control = self.time_control.get();
+        let human_side = self.side_choice.get().resolve();
+
+        // Launch (or stop) the engine before touching the game, so an invalid
+        // configuration does not leave a running clock behind.
+        if opponent_computer {
+            if let Err(error) = self.start_engine() {
+                self.status.set_text(&format!("engine: {error}"));
+                return;
+            }
+        } else {
+            self.stop_engine();
+        }
+
+        // A standalone game leaves any tournament run.
+        if let Some(mut run) = self.run.borrow_mut().take() {
+            run.cancel();
+        }
+
+        {
+            let mut session = self.session.borrow_mut();
+            let variant = self.variant_index.get();
+            if let Some(profile) = crate::domain::variants::PROFILES.get(variant)
+                && profile.variant != shakmaty::variant::Variant::Chess
+            {
+                session.new_variant_game(profile.variant);
+            } else {
+                session.new_game();
+            }
+            session.start_clock(control);
+            if let Some(clock) = session.clock_mut() {
+                clock.start();
+            }
+        }
+
+        self.flipped.set(human_side == Side::Black);
+        self.history_index.set(None);
+        self.review.borrow_mut().reset();
+        self.review_view.clear();
+        self.refresh();
+
+        let side_name = if human_side == Side::White {
+            "White"
+        } else {
+            "Black"
+        };
+        let opponent = if opponent_computer {
+            "computer"
+        } else {
+            "human"
+        };
+        self.status.set_text(&format!(
+            "game started — you play {side_name} against a {opponent}"
+        ));
+
+        // If the computer owns the side to move, let it open the game.
+        if opponent_computer && human_side == Side::Black {
+            self.ask_engine();
+        }
+    }
+
+    /// Launches the configured engine for a computer opponent.
+    fn start_engine(&self) -> Result<(), String> {
+        let command = self.engine_command.borrow().clone();
+        if command.trim().is_empty() {
+            return Err("configure an engine on the Engines page first".to_owned());
+        }
+        let mut parts = command.split_whitespace();
+        let Some(binary) = parts.next() else {
+            return Err("empty engine command".to_owned());
+        };
+        let args: Vec<&str> = parts.collect();
+        let mut session = EngineSession::launch(binary, &args, Protocol::Uci)
+            .map_err(|error| format!("{error}"))?;
+        session.set_depth(self.depth.get());
+        session.set_options(self.engine_options.borrow().clone());
+        let available = session.read_options();
+        if let Err(error) = session.apply_options(&available) {
+            let _ = session.shutdown();
+            return Err(format!("{error}"));
+        }
+        if let Some(old) = self.engine.borrow_mut().take() {
+            let _ = old.shutdown();
+        }
+        *self.engine.borrow_mut() = Some(session);
+        Ok(())
+    }
+
+    fn stop_engine(&self) {
+        if let Some(engine) = self.engine.borrow_mut().take() {
+            let _ = engine.shutdown();
         }
     }
 
@@ -573,6 +744,7 @@ impl App {
         let Some(engine) = slot.as_mut() else {
             return;
         };
+        self.status.set_text("computer is thinking…");
         let position = self.session.borrow().accepted_position().clone();
         if let Err(error) = engine.request_move(&position) {
             self.status.set_text(&format!("engine: {error}"));
@@ -592,6 +764,8 @@ impl App {
         let review = self.review.clone();
         let review_view = self.review_view.clone();
         let clock_display = self.clock_display.clone();
+        let flipped = self.flipped.clone();
+        let time_control = self.time_control.clone();
         let games_list = self.games_list.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
             let result = {
@@ -630,7 +804,11 @@ impl App {
                             rebuild_move_list(&moves, &history_san, inspected, &empty);
                             updating.set(false);
                             board.queue_draw();
-                            clock_display.update(&session.borrow());
+                            clock_display.update(
+                                &session.borrow(),
+                                flipped.get(),
+                                time_control.get(),
+                            );
 
                             if over {
                                 let text = outcome.unwrap_or_else(|| "*".to_owned());
@@ -648,6 +826,8 @@ impl App {
                                         history_index.set(Some(index));
                                     }
                                 }
+                            } else {
+                                status.set_text("your move");
                             }
                         }
                         Err(error) => {
@@ -764,6 +944,10 @@ fn build_ui(app: &Application) {
             ),
         };
     let engine_settings = engine_store.settings();
+    let saved_time_control = engine_store
+        .time_control()
+        .and_then(|value| TimeControl::from_key(&value))
+        .unwrap_or_else(|| TimeControl::incremental(300, 0));
 
     let app_state = Rc::new(App {
         session,
@@ -789,6 +973,11 @@ fn build_ui(app: &Application) {
         history_index: Rc::new(std::cell::Cell::new(None)),
         review: Rc::new(RefCell::new(crate::application::review::Review::new())),
         clock_display: clock_display.clone(),
+        flipped: Rc::new(std::cell::Cell::new(false)),
+        opponent_computer: Rc::new(std::cell::Cell::new(true)),
+        side_choice: Rc::new(std::cell::Cell::new(SideChoice::White)),
+        time_control: Rc::new(std::cell::Cell::new(saved_time_control)),
+        variant_index: Rc::new(std::cell::Cell::new(0)),
         window: window.clone(),
     });
 
@@ -809,7 +998,8 @@ fn build_ui(app: &Application) {
                     clock.pause();
                 }
                 let outcome = session.outcome().unwrap_or_else(|| "*".to_owned());
-                app.clock_display.update(&session);
+                app.clock_display
+                    .update(&session, app.flipped.get(), app.time_control.get());
                 drop(session);
                 app.status.set_text(&format!("game over: {outcome}"));
                 return gtk::glib::ControlFlow::Continue;
@@ -818,7 +1008,8 @@ fn build_ui(app: &Application) {
                 .clock_mut()
                 .expect("clock present")
                 .tick(std::time::Duration::from_secs(1));
-            app.clock_display.update(&session);
+            app.clock_display
+                .update(&session, app.flipped.get(), app.time_control.get());
             drop(session);
             if let Err(error) = result {
                 app.status.set_text(&format!("{error}"));
@@ -851,7 +1042,19 @@ fn build_ui(app: &Application) {
     view.set_hexpand(true);
     view.set_vexpand(true);
     view.append(&mode_header);
-    view.append(&board_and_panel(&app_state, &panel_stack));
+    // Centre the board and context panel between the header and the move
+    // strip, so a tall window does not leave one huge dead zone above the
+    // moves.
+    let row_holder = gtk::Box::new(Orientation::Vertical, 0);
+    row_holder.set_vexpand(true);
+    let top_gap = gtk::Box::new(Orientation::Vertical, 0);
+    top_gap.set_vexpand(true);
+    let bottom_gap = gtk::Box::new(Orientation::Vertical, 0);
+    bottom_gap.set_vexpand(true);
+    row_holder.append(&top_gap);
+    row_holder.append(&board_and_panel(&app_state, &panel_stack));
+    row_holder.append(&bottom_gap);
+    view.append(&row_holder);
     view.append(&build_move_strip(&app_state));
 
     let rail = gtk::Box::new(Orientation::Vertical, 6);
@@ -948,18 +1151,18 @@ fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
     board_area.set_valign(gtk::Align::Start);
     // Black plays from the top of the board, white from the bottom.
     board_area.append(&player_row(
-        &app.clock_display.black_captured,
-        &app.clock_display.black,
+        &app.clock_display.top_captured,
+        &app.clock_display.top,
     ));
     board_area.append(&app.board);
     board_area.append(&player_row(
-        &app.clock_display.white_captured,
-        &app.clock_display.white,
+        &app.clock_display.bottom_captured,
+        &app.clock_display.bottom,
     ));
 
     let row = gtk::Box::new(Orientation::Horizontal, 20);
     row.set_hexpand(false);
-    row.set_vexpand(true);
+    row.set_vexpand(false);
     row.set_halign(gtk::Align::Center);
     row.set_margin_top(12);
     row.set_margin_bottom(20);
@@ -1014,86 +1217,261 @@ fn build_play_panel(app: &Rc<App>) -> gtk::Box {
 
 /// The Game tab: clocks, variant, and the engine for ordinary play.
 fn build_game_tab(app: &Rc<App>) -> gtk::Box {
-    let tab = gtk::Box::new(Orientation::Vertical, 10);
+    let tab = gtk::Box::new(Orientation::Vertical, 14);
 
-    // Clock control. The clocks themselves sit above and below the board.
-    let clock_bar = gtk::Box::new(Orientation::Horizontal, 6);
-    let clock_button = gtk::Button::with_label("Start 5+0");
-    clock_bar.append(&clock_button);
-    tab.append(&clock_bar);
+    let hint = gtk::Label::new(Some("Choose your side, opponent, and time control."));
+    hint.set_xalign(0.0);
+    hint.set_wrap(true);
+    hint.add_css_class("dim-label");
+    tab.append(&hint);
 
+    // Opponent: a human sharing the board, or the configured engine.
+    tab.append(&section_label("OPPONENT"));
+    let opponent_row = gtk::Box::new(Orientation::Horizontal, 4);
+    opponent_row.add_css_class("segmented");
+    let human = gtk::ToggleButton::with_label("Human");
+    human.add_css_class("segment");
+    human.set_hexpand(true);
+    let computer = gtk::ToggleButton::with_label("Computer");
+    computer.add_css_class("segment");
+    computer.set_hexpand(true);
+    computer.set_tooltip_text(Some(
+        "Uses the engine configured on the Engines page when the game starts.",
+    ));
+    computer.set_group(Some(&human));
+    if app.opponent_computer.get() {
+        computer.set_active(true);
+    } else {
+        human.set_active(true);
+    }
+    opponent_row.append(&human);
+    opponent_row.append(&computer);
+    tab.append(&opponent_row);
     {
         let app = app.clone();
-        clock_button.connect_clicked(move |_| {
-            {
-                let mut session = app.session.borrow_mut();
-                session.start_clock(crate::application::clock::TimeControl::Incremental {
-                    base: std::time::Duration::from_secs(300),
-                    increment: std::time::Duration::ZERO,
-                });
-                if let Some(clock) = session.clock_mut() {
-                    clock.start();
-                }
+        human.connect_toggled(move |button| {
+            if button.is_active() {
+                app.opponent_computer.set(false);
             }
-            app.refresh();
-            app.status.set_text("clock started");
+        });
+    }
+    {
+        let app = app.clone();
+        computer.connect_toggled(move |button| {
+            if button.is_active() {
+                app.opponent_computer.set(true);
+            }
         });
     }
 
-    // Variant selection.
+    // Which side the user takes.
+    tab.append(&section_label("PLAY AS"));
+    let side_row = gtk::Box::new(Orientation::Horizontal, 4);
+    side_row.add_css_class("segmented");
+    let white = gtk::ToggleButton::with_label("White");
+    white.add_css_class("segment");
+    white.set_hexpand(true);
+    let black = gtk::ToggleButton::with_label("Black");
+    black.add_css_class("segment");
+    black.set_hexpand(true);
+    black.set_group(Some(&white));
+    let random = gtk::ToggleButton::with_label("Random");
+    random.add_css_class("segment");
+    random.set_hexpand(true);
+    random.set_group(Some(&white));
+    match app.side_choice.get() {
+        SideChoice::White => white.set_active(true),
+        SideChoice::Black => black.set_active(true),
+        SideChoice::Random => random.set_active(true),
+    }
+    side_row.append(&white);
+    side_row.append(&black);
+    side_row.append(&random);
+    tab.append(&side_row);
+    for (button, choice) in [
+        (&white, SideChoice::White),
+        (&black, SideChoice::Black),
+        (&random, SideChoice::Random),
+    ] {
+        let app = app.clone();
+        button.connect_toggled(move |button| {
+            if !button.is_active() {
+                return;
+            }
+            app.side_choice.set(choice);
+            match choice {
+                SideChoice::White => {
+                    app.flipped.set(false);
+                    app.refresh();
+                }
+                SideChoice::Black => {
+                    app.flipped.set(true);
+                    app.refresh();
+                }
+                SideChoice::Random => {}
+            }
+        });
+    }
+
+    // Time control: the button opens a small preset picker.
+    tab.append(&section_label("TIME CONTROL"));
+    let time_button = gtk::Button::new();
+    time_button.add_css_class("time-control");
+    time_button.set_hexpand(true);
+    let time_content = gtk::Box::new(Orientation::Horizontal, 8);
+    time_content.set_halign(gtk::Align::Center);
+    let time_label = gtk::Label::new(Some(&app.time_control.get().label()));
+    time_label.add_css_class("title-3");
+    let chevron = gtk::Image::from_icon_name("pan-down-symbolic");
+    time_content.append(&time_label);
+    time_content.append(&chevron);
+    time_button.set_child(Some(&time_content));
+    tab.append(&time_button);
+    let popover = build_time_popover(app, &time_label, &time_button);
+    {
+        let popover = popover.clone();
+        time_button.connect_clicked(move |_| {
+            if popover.is_visible() {
+                popover.popdown();
+            } else {
+                popover.popup();
+            }
+        });
+    }
+
+    // Variant. This only selects what Start game will create.
+    tab.append(&section_label("VARIANT"));
     let variant_names: Vec<&str> = crate::domain::variants::PROFILES
         .iter()
         .map(|profile| profile.name)
         .collect();
     let variant_dropdown = gtk::DropDown::from_strings(&variant_names);
-    variant_dropdown.set_selected(0);
+    variant_dropdown.set_size_request(-1, 42);
+    variant_dropdown.set_hexpand(true);
+    variant_dropdown.set_selected(app.variant_index.get() as u32);
     tab.append(&variant_dropdown);
     {
         let app = app.clone();
         variant_dropdown.connect_selected_notify(move |dropdown| {
-            let index = dropdown.selected() as usize;
-            let Some(profile) = crate::domain::variants::PROFILES.get(index) else {
-                return;
-            };
-            app.session.borrow_mut().new_variant_game(profile.variant);
-            app.history_index.set(None);
-            app.review.borrow_mut().reset();
-            app.review_view.clear();
-            app.refresh();
-            app.status.set_text(&format!("new {} game", profile.name));
+            app.variant_index.set(dropdown.selected() as usize);
         });
     }
 
-    // The engine is configured on the Engines page, not here.
-    let engine_button = gtk::Button::with_label("Start configured engine");
-    engine_button.add_css_class("primary");
-    tab.append(&engine_button);
+    let start = gtk::Button::with_label("Start game");
+    start.add_css_class("primary");
+    start.set_hexpand(true);
+    tab.append(&start);
     {
-        let engine = app.engine.clone();
-        let command = app.engine_command.clone();
-        let status = app.status.clone();
-        engine_button.connect_clicked(move |_| {
-            let command = command.borrow().clone();
-            if command.trim().is_empty() {
-                status.set_text("configure an engine on the Engines page first");
-                return;
-            }
-            let mut parts = command.split_whitespace();
-            let Some(binary) = parts.next() else {
-                return;
-            };
-            let args: Vec<&str> = parts.collect();
-            match EngineSession::launch(binary, &args, Protocol::Uci) {
-                Ok(session) => {
-                    *engine.borrow_mut() = Some(session);
-                    status.set_text(&format!("engine started: {binary}"));
-                }
-                Err(error) => status.set_text(&format!("engine: {error}")),
-            }
-        });
+        let app = app.clone();
+        start.connect_clicked(move |_| app.start_game());
     }
 
     tab
+}
+
+fn section_label(text: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.add_css_class("eyebrow");
+    label
+}
+
+/// A popover with the usual bullet, blitz, rapid and daily presets.
+fn build_time_popover(
+    app: &Rc<App>,
+    time_label: &gtk::Label,
+    anchor: &gtk::Button,
+) -> gtk::Popover {
+    let popover = gtk::Popover::new();
+    popover.add_css_class("time-popover");
+    popover.set_parent(anchor);
+    popover.set_position(gtk::PositionType::Bottom);
+    popover.set_has_arrow(true);
+
+    let content = gtk::Box::new(Orientation::Vertical, 12);
+    content.set_width_request(280);
+    let title = gtk::Label::new(Some("Time control"));
+    title.set_xalign(0.0);
+    title.add_css_class("title-3");
+    content.append(&title);
+
+    let sections: [(&str, Vec<TimeControl>); 4] = [
+        (
+            "BULLET",
+            vec![
+                TimeControl::incremental(60, 0),
+                TimeControl::incremental(60, 1),
+                TimeControl::incremental(120, 1),
+            ],
+        ),
+        (
+            "BLITZ",
+            vec![
+                TimeControl::incremental(180, 0),
+                TimeControl::incremental(180, 2),
+                TimeControl::incremental(300, 0),
+            ],
+        ),
+        (
+            "RAPID",
+            vec![
+                TimeControl::incremental(600, 0),
+                TimeControl::incremental(600, 5),
+                TimeControl::incremental(900, 10),
+            ],
+        ),
+        (
+            "DAILY",
+            vec![
+                TimeControl::per_move(86_400),
+                TimeControl::per_move(3 * 86_400),
+                TimeControl::per_move(7 * 86_400),
+            ],
+        ),
+    ];
+
+    let mut group: Option<gtk::ToggleButton> = None;
+    for (heading, presets) in sections {
+        let label = section_label(heading);
+        content.append(&label);
+
+        let grid = gtk::Grid::builder()
+            .column_homogeneous(true)
+            .column_spacing(6)
+            .row_spacing(6)
+            .build();
+        for (index, control) in presets.into_iter().enumerate() {
+            let button = gtk::ToggleButton::with_label(&control.label());
+            button.add_css_class("time-choice");
+            button.set_hexpand(true);
+            if let Some(first) = &group {
+                button.set_group(Some(first));
+            } else {
+                group = Some(button.clone());
+            }
+            if app.time_control.get() == control {
+                button.set_active(true);
+            }
+            let app = app.clone();
+            let time_label = time_label.clone();
+            let popover = popover.clone();
+            button.connect_toggled(move |button| {
+                if !button.is_active() {
+                    return;
+                }
+                app.time_control.set(control);
+                app.save_time_control();
+                time_label.set_text(&control.label());
+                app.refresh();
+                popover.popdown();
+            });
+            grid.attach(&button, (index % 3) as i32, (index / 3) as i32, 1, 1);
+        }
+        content.append(&grid);
+    }
+
+    popover.set_child(Some(&content));
+    popover
 }
 
 /// The Tournament tab: create, run, and cancel a tournament.
@@ -1802,6 +2180,7 @@ fn wire_board(app: &Rc<App>) {
         let session = app.session.clone();
         let selected = app.selected.clone();
         let review = app.review.clone();
+        let flipped = app.flipped.clone();
         app.board.set_draw_func(move |_, cr, width, height| {
             let selected = *selected.borrow();
             let review = review.borrow().clone();
@@ -1809,7 +2188,7 @@ fn wire_board(app: &Rc<App>) {
             // The grade of the move that led to the shown position sits in the
             // corner of its destination square.
             let badge = crate::application::review::badge_for(&session, &review);
-            board::draw_board(cr, width, height, &session, selected, badge);
+            board::draw_board(cr, width, height, &session, selected, badge, flipped.get());
         });
     }
 
@@ -1829,7 +2208,11 @@ fn wire_board(app: &Rc<App>) {
         if !(0..8).contains(&file) || !(0..8).contains(&rank) {
             return;
         }
-        let index = (rank * 8 + file) as usize;
+        let index = if app.flipped.get() {
+            ((7 - rank) * 8 + (7 - file)) as usize
+        } else {
+            (rank * 8 + file) as usize
+        };
 
         // Edit mode cycles the square through pieces.
         let editing = app.edit.is_active();
@@ -2133,6 +2516,8 @@ fn wire_tournament(app: &Rc<App>, widgets: TournamentWidgets<'_>) {
                     history_store: &app.history_store,
                     history_index: &app.history_index,
                     clock_display: &app.clock_display,
+                    flipped: &app.flipped,
+                    time_control: &app.time_control,
                 },
             );
         });
@@ -2213,6 +2598,8 @@ struct RunView<'a> {
     history_store: &'a Rc<RefCell<crate::adapters::history_store::HistoryStore>>,
     history_index: &'a Rc<std::cell::Cell<Option<usize>>>,
     clock_display: &'a ClockView,
+    flipped: &'a Rc<std::cell::Cell<bool>>,
+    time_control: &'a Rc<std::cell::Cell<TimeControl>>,
 }
 
 fn advance_run(run: &RunSlot, view: RunView<'_>) {
@@ -2229,6 +2616,8 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
         history_store,
         history_index,
         clock_display,
+        flipped,
+        time_control,
     } = view;
     let taken = run.borrow_mut().take();
     let Some(mut current) = taken else {
@@ -2284,6 +2673,8 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
     let history_store = history_store.clone();
     let history_index = history_index.clone();
     let clock_display = clock_display.clone();
+    let flipped = flipped.clone();
+    let time_control = time_control.clone();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         loop {
             match receiver.try_recv() {
@@ -2293,7 +2684,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
                         session.show_external_position(position.clone());
                         session.replace_external_history(&history, position);
                     }
-                    clock_display.update(&session.borrow());
+                    clock_display.update(&session.borrow(), flipped.get(), time_control.get());
                     // The move list is a widget, so it must be rebuilt here;
                     // redrawing the board alone leaves it empty.
                     let empty = crate::application::review::Review::new();
