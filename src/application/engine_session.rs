@@ -6,6 +6,20 @@ use crate::{
     domain::Position,
 };
 
+/// The result of a UCI handshake.
+///
+/// A complete handshake means the engine answered `uci` with `uciok` before the
+/// deadline. The name, author, and advertised options are included when the
+/// engine reports them; they are useful for diagnostics even when the handshake
+/// times out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Handshake {
+    pub complete: bool,
+    pub name: Option<String>,
+    pub author: Option<String>,
+    pub options: crate::application::engine_options::OptionSet,
+}
+
 /// A live engine game. The engine plays the side opposite the human.
 pub struct EngineSession {
     engine: Engine,
@@ -48,36 +62,47 @@ impl EngineSession {
         self.options = options;
     }
 
-    /// Reads the options the engine advertises after `uci`.
+    /// Performs the UCI handshake and collects the engine's identity.
     ///
-    /// Collects `option ...` lines until `uciok`, with a bounded wait so a
-    /// silent engine cannot hang the caller.
-    pub fn read_options(&mut self) -> crate::application::engine_options::OptionSet {
+    /// Waits for `uciok` with a bounded deadline so a silent engine cannot hang
+    /// the caller. A partial response still returns any options and identity
+    /// lines received before the timeout.
+    pub fn handshake(&mut self) -> Handshake {
         let mut lines = Vec::new();
-        let mut seen_uciok = false;
+        let mut result = Handshake::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
 
         while std::time::Instant::now() < deadline {
             match self.engine.try_recv() {
                 Some(crate::adapters::engines::EngineEvent::Line(line)) => {
                     if line == "uciok" {
-                        seen_uciok = true;
+                        result.complete = true;
                         break;
                     }
-                    if line.starts_with("option ") {
+                    if let Some(name) = line.strip_prefix("id name ") {
+                        result.name = Some(name.trim().to_owned());
+                    } else if let Some(author) = line.strip_prefix("id author ") {
+                        result.author = Some(author.trim().to_owned());
+                    } else if line.starts_with("option ") {
                         lines.push(line);
                     }
-                    // Any other line (id, readyok) is not ours to consume.
+                    // Any other line (readyok) is not ours to consume.
                 }
                 Some(_) => {}
                 None => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         }
 
-        // If uciok never arrived, the engine may not have finished its
-        // handshake; the options collected so far are still usable.
-        let _ = seen_uciok;
-        crate::application::engine_options::OptionSet::parse(&lines)
+        result.options = crate::application::engine_options::OptionSet::parse(&lines);
+        result
+    }
+
+    /// Reads the options the engine advertises after `uci`.
+    ///
+    /// Collects `option ...` lines until `uciok`, with a bounded wait so a
+    /// silent engine cannot hang the caller.
+    pub fn read_options(&mut self) -> crate::application::engine_options::OptionSet {
+        self.handshake().options
     }
 
     /// Sends the configured options to the engine.

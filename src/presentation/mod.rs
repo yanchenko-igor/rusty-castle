@@ -19,7 +19,7 @@ use gtk::{Application, ApplicationWindow, DrawingArea, ListBox, Orientation, Scr
 use crate::adapters::engines::Protocol;
 use crate::application::Session;
 use crate::application::clock::TimeControl;
-use crate::application::engine_session::EngineSession;
+use crate::application::engine_session::{EngineSession, Handshake};
 
 use helpers::{ask_promotion, cycle_piece, format_duration, square_name};
 
@@ -2291,6 +2291,87 @@ fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         command_entry.connect_activate(move |_| {
             schedule_engine_refresh(&app, &screen);
             probe_engine_options(&app, &screen);
+        });
+    }
+
+    // Engine verification.
+    let test_row = gtk::Box::new(Orientation::Horizontal, 8);
+    let test = gtk::Button::with_label("Test handshake");
+    let test_status = gtk::Label::new(None);
+    test_status.set_xalign(0.0);
+    test_status.set_hexpand(true);
+    test_status.set_wrap(true);
+    test_status.add_css_class("dim-label");
+    test_row.append(&test);
+    test_row.append(&test_status);
+    screen.detail.append(&test_row);
+    {
+        let command_entry = command_entry.clone();
+        let test_button = test.clone();
+        let test_status = test_status.clone();
+        test.connect_clicked(move |_| {
+            let text = command_entry.text().to_string();
+            let command = text.trim().to_owned();
+            if command.is_empty() {
+                test_status.set_text("Enter an engine command first.");
+                return;
+            }
+
+            test_button.set_sensitive(false);
+            test_status.remove_css_class("engine-test-ok");
+            test_status.remove_css_class("engine-test-error");
+            test_status.set_text("Testing handshake…");
+
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let result = (|| -> Result<Handshake, String> {
+                    let mut parts = command.split_whitespace();
+                    let binary = parts.next().ok_or("empty command")?;
+                    let args: Vec<&str> = parts.collect();
+                    let mut session = EngineSession::launch(binary, &args, Protocol::Uci)
+                        .map_err(|error| error.to_string())?;
+                    let handshake = session.handshake();
+                    let _ = session.shutdown();
+                    Ok(handshake)
+                })();
+                let _ = sender.send(result);
+            });
+
+            let test_button = test_button.clone();
+            let test_status = test_status.clone();
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+                match receiver.try_recv() {
+                    Ok(Ok(handshake)) => {
+                        test_button.set_sensitive(true);
+                        if handshake.complete {
+                            test_status.add_css_class("engine-test-ok");
+                            let name = handshake.name.as_deref().unwrap_or("engine");
+                            test_status.set_text(&format!(
+                                "OK — {name} ({} options)",
+                                handshake.options.options().len()
+                            ));
+                        } else {
+                            test_status.add_css_class("engine-test-error");
+                            let name = handshake.name.as_deref().unwrap_or("the engine");
+                            test_status.set_text(&format!("{name} did not send uciok"));
+                        }
+                        gtk::glib::ControlFlow::Break
+                    }
+                    Ok(Err(error)) => {
+                        test_button.set_sensitive(true);
+                        test_status.add_css_class("engine-test-error");
+                        test_status.set_text(&format!("Failed: {error}"));
+                        gtk::glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        test_button.set_sensitive(true);
+                        test_status.add_css_class("engine-test-error");
+                        test_status.set_text("Test stopped unexpectedly.");
+                        gtk::glib::ControlFlow::Break
+                    }
+                }
+            });
         });
     }
 

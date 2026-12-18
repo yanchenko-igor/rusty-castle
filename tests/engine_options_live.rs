@@ -19,6 +19,34 @@ fn find_engine() -> Option<String> {
 }
 
 #[test]
+fn en01_handshake_identifies_a_uci_engine() {
+    let Some(engine) = find_engine() else {
+        eprintln!("skipping: no engine installed");
+        return;
+    };
+    let mut session = EngineSession::launch(&engine, &[], Protocol::Uci).expect("launch");
+    let handshake = session.handshake();
+
+    assert!(
+        handshake.complete,
+        "the engine should answer uci with uciok"
+    );
+    assert!(
+        handshake
+            .name
+            .as_deref()
+            .is_some_and(|name| !name.is_empty()),
+        "the engine should report an id name"
+    );
+    assert!(
+        !handshake.options.is_empty(),
+        "the handshake should include the advertised options"
+    );
+
+    session.shutdown().expect("shutdown");
+}
+
+#[test]
 fn en01_reads_options_from_a_real_engine() {
     let Some(engine) = find_engine() else {
         eprintln!("skipping: no engine installed");

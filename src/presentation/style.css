@@ -31,6 +31,14 @@ label {
   font-family: "JetBrains Mono", monospace;
 }
 
+.engine-test-ok {
+  color: #8fce8f;
+}
+
+.engine-test-error {
+  color: #e07a7a;
+}
+
 .eyebrow {
   color: #b8bec5;
   font-size: 11px;
