@@ -57,6 +57,13 @@ makepkg -si
 It builds the current committed checkout. For an AUR/release package, point the
 source at the GitHub release tarball instead; see [docs/RELEASE.md](docs/RELEASE.md).
 
+### Continuous integration
+
+Forgejo runs [`.forgejo/workflows/ci.yaml`](.forgejo/workflows/ci.yaml) on pushes
+and pull requests. It uses an Arch Linux container, installs GTK4/SQLite and
+Rust, then checks formatting, runs clippy, the full test suite, and a release
+build.
+
 ### Implemented
 
 - Ordinary-chess rules via Shakmaty (GPL-3.0-or-later), behind the domain boundary
