@@ -5,6 +5,15 @@ use crate::application::review::MoveQuality;
 
 use super::pieces;
 
+/// A calm slate board that sits well under the warm interface accent.
+const SQUARE_LIGHT: (f64, f64, f64) = (0.788, 0.812, 0.839);
+const SQUARE_DARK: (f64, f64, f64) = (0.420, 0.498, 0.580);
+/// Coordinates on a light square need dark ink; on a dark square, light ink.
+const COORD_ON_LIGHT: (f64, f64, f64) = (0.290, 0.345, 0.400);
+const COORD_ON_DARK: (f64, f64, f64) = (0.878, 0.902, 0.925);
+/// The interface accent, used for the selected square and legal targets.
+const ACCENT: (f64, f64, f64) = (0.878, 0.635, 0.227);
+
 /// Draws the board for the session's current position.
 ///
 /// `badge` is the grade of the move that led to the position being shown, as a
@@ -20,6 +29,11 @@ pub fn draw_board(
     let size = width.min(height) as f64;
     let cell = size / 8.0;
 
+    // A non-square drawing area centres the square board instead of leaving
+    // it pinned to the top-left corner.
+    cr.save().ok();
+    cr.translate((width as f64 - size) / 2.0, (height as f64 - size) / 2.0);
+
     // A variant game renders its own board; otherwise the standard position.
     let squares = match session.variant() {
         Some(variant) => variant.squares(),
@@ -29,13 +43,27 @@ pub fn draw_board(
     for rank in 0..8 {
         for file in 0..8 {
             let light = (rank + file) % 2 == 0;
-            let (r, g, b) = if light {
-                (0.94, 0.85, 0.71)
-            } else {
-                (0.46, 0.59, 0.34)
-            };
+            let (r, g, b) = if light { SQUARE_LIGHT } else { SQUARE_DARK };
             cr.set_source_rgb(r, g, b);
             cr.rectangle(file as f64 * cell, rank as f64 * cell, cell, cell);
+            let _ = cr.fill();
+        }
+    }
+
+    // Tint the move that led to the shown position. This works in play and
+    // while stepping through a stored game; story variations keep their own
+    // board and are not marked.
+    let current = session.inspected_index().unwrap_or(session.history().len());
+    if current > 0
+        && !session.has_variation()
+        && let Some(record) = session.history().get(current - 1)
+        && let Some((from, to)) = uci_squares(&record.uci)
+    {
+        cr.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.24);
+        for index in [from, to] {
+            let file = (index % 8) as f64;
+            let rank = (index / 8) as f64;
+            cr.rectangle(file * cell, rank * cell, cell, cell);
             let _ = cr.fill();
         }
     }
@@ -44,14 +72,14 @@ pub fn draw_board(
     if let Some(from) = selected {
         let file = (from % 8) as f64;
         let rank = (from / 8) as f64;
-        cr.set_source_rgba(0.2, 0.45, 0.9, 0.45);
+        cr.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.42);
         cr.rectangle(file * cell, rank * cell, cell, cell);
         let _ = cr.fill();
 
         for target in session.legal_targets(from) {
             let file = (target % 8) as f64;
             let rank = (target / 8) as f64;
-            cr.set_source_rgba(0.15, 0.35, 0.75, 0.55);
+            cr.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.65);
             cr.arc(
                 file * cell + cell / 2.0,
                 rank * cell + cell / 2.0,
@@ -86,6 +114,8 @@ pub fn draw_board(
     if let Some((index, quality)) = badge {
         draw_badge(cr, index % 8, index / 8, cell, quality);
     }
+
+    cr.restore().ok();
 }
 
 /// Draws a round grade badge in the top-right corner of a square.
@@ -218,6 +248,27 @@ fn draw_text_mark(cr: &gtk4::cairo::Context, quality: MoveQuality, cx: f64, cy: 
     }
 }
 
+/// Converts a UCI move to the origin and destination board indices.
+fn uci_squares(uci: &str) -> Option<(usize, usize)> {
+    let bytes = uci.as_bytes();
+    if bytes.len() < 4 {
+        return None;
+    }
+    Some((
+        uci_square(bytes[0], bytes[1])?,
+        uci_square(bytes[2], bytes[3])?,
+    ))
+}
+
+fn uci_square(file: u8, rank: u8) -> Option<usize> {
+    let file = file.checked_sub(b'a')?;
+    let rank = rank.checked_sub(b'1')?;
+    if file > 7 || rank > 7 {
+        return None;
+    }
+    Some((7 - rank) as usize * 8 + file as usize)
+}
+
 /// Draws file letters along the top and rank numbers along the left edge.
 ///
 /// The file letter of `badge` is skipped when the badge sits on a top-rank
@@ -241,11 +292,12 @@ fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64, badge: Option<usize>) 
         let extents = cr.text_extents(&text).expect("text extents");
         let x = file as f64 * cell + cell - extents.width() - cell * 0.06;
         let y = cell * 0.22;
-        if file % 2 == 0 {
-            cr.set_source_rgb(0.46, 0.59, 0.34);
+        let (r, g, b) = if file % 2 == 0 {
+            COORD_ON_LIGHT
         } else {
-            cr.set_source_rgb(0.94, 0.85, 0.71);
-        }
+            COORD_ON_DARK
+        };
+        cr.set_source_rgb(r, g, b);
         cr.move_to(x, y);
         let _ = cr.show_text(&text);
     }
@@ -256,11 +308,12 @@ fn draw_coordinates(cr: &gtk4::cairo::Context, cell: f64, badge: Option<usize>) 
         let text = number.to_string();
         let x = cell * 0.06;
         let y = rank as f64 * cell + cell * 0.22;
-        if rank % 2 == 0 {
-            cr.set_source_rgb(0.46, 0.59, 0.34);
+        let (r, g, b) = if rank % 2 == 0 {
+            COORD_ON_LIGHT
         } else {
-            cr.set_source_rgb(0.94, 0.85, 0.71);
-        }
+            COORD_ON_DARK
+        };
+        cr.set_source_rgb(r, g, b);
         cr.move_to(x, y);
         let _ = cr.show_text(&text);
     }

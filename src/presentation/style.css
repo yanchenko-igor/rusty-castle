@@ -1,0 +1,410 @@
+/* Chess Studio visual theme.
+ *
+ * Warm amber on dark neutral surfaces, with slate boards. The layout keeps its
+ * own structure; this file only owns colour, shape, spacing, and type.
+ */
+
+window,
+.background {
+  background-color: #121417;
+  color: #ece9e2;
+}
+
+headerbar {
+  background-color: #0e1013;
+  background-image: none;
+  border-bottom: 1px solid #2e3238;
+  box-shadow: none;
+  color: #ece9e2;
+}
+
+label {
+  color: #ece9e2;
+}
+
+.dim-label {
+  color: #a3a9b0;
+  opacity: 1;
+}
+
+.monospace {
+  font-family: "JetBrains Mono", monospace;
+}
+
+.eyebrow {
+  color: #a3a9b0;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.title-1 {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.title-2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.title-3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* Left rail ------------------------------------------------------------- */
+
+.rail {
+  background-color: #0e1013;
+  border-right: 1px solid #2e3238;
+}
+
+.app-mark {
+  background-color: #e0a23a;
+  color: #14161a;
+  border-radius: 12px;
+  min-width: 40px;
+  min-height: 40px;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.nav-button {
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: #a3a9b0;
+  min-height: 58px;
+  padding: 8px 2px;
+}
+
+.nav-button:hover {
+  background-color: #1c1f24;
+  color: #ece9e2;
+}
+
+.nav-button:checked {
+  background-color: #262a30;
+  color: #e0a23a;
+}
+
+.nav-label {
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.nav-button image {
+  color: inherit;
+}
+
+/* Child labels must follow their button/tab, not the global label colour. */
+button label,
+tab label {
+  color: inherit;
+}
+
+/* Mode header ---------------------------------------------------------- */
+
+.mode-header {
+  border-bottom: 1px solid #2e3238;
+  padding: 18px 24px 12px 24px;
+}
+
+.mode-title {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.mode-hint {
+  font-size: 13px;
+  margin-top: 2px;
+}
+
+/* Cards ---------------------------------------------------------------- */
+
+.panel-card {
+  background-color: #1b1e22;
+  border: 1px solid #2e3238;
+  border-radius: 14px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  padding: 16px;
+}
+
+.board-card {
+  background-color: #1b1e22;
+  border: 1px solid #2e3238;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  padding: 14px;
+}
+
+.move-strip {
+  background-color: #1b1e22;
+  border: 1px solid #2e3238;
+  border-radius: 14px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  padding: 10px 12px 12px 12px;
+}
+
+.panel-card .title-2 {
+  margin-bottom: 4px;
+}
+
+/* Controls ------------------------------------------------------------- */
+
+button {
+  background-image: none;
+  background-color: #23272c;
+  border: 1px solid #3e444c;
+  border-radius: 8px;
+  color: #ece9e2;
+  font-weight: 600;
+  min-height: 30px;
+  padding: 4px 12px;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+button:hover {
+  background-color: #2a2f35;
+  border-color: #5a6068;
+}
+
+button:active {
+  background-color: #1c1f24;
+}
+
+button:disabled {
+  opacity: 0.45;
+}
+
+button:focus-visible,
+entry:focus-visible {
+  outline: 2px solid #e0a23a;
+}
+
+button.primary {
+  background-color: #e0a23a;
+  border-color: #e0a23a;
+  color: #14161a;
+}
+
+button.primary:hover {
+  background-color: #eab558;
+  border-color: #eab558;
+}
+
+button.primary:active {
+  background-color: #c98d2c;
+  border-color: #c98d2c;
+}
+
+button.nav-control {
+  min-height: 30px;
+  min-width: 36px;
+  padding: 2px 8px;
+}
+
+entry {
+  background-color: #171a1e;
+  border: 1px solid #3e444c;
+  border-radius: 8px;
+  color: #ece9e2;
+  min-height: 30px;
+  padding: 2px 10px;
+}
+
+entry:focus,
+entry:focus-within {
+  border-color: #e0a23a;
+}
+
+spinbutton {
+  background-color: #23272c;
+  border: 1px solid #3e444c;
+  border-radius: 8px;
+  color: #ece9e2;
+  min-height: 30px;
+}
+
+spinbutton > text {
+  background: transparent;
+  color: #ece9e2;
+}
+
+spinbutton > button {
+  background: transparent;
+  border: 0;
+  color: #a3a9b0;
+  min-width: 24px;
+  padding: 0 4px;
+}
+
+spinbutton > button:hover {
+  background-color: #2a2f35;
+}
+
+switch {
+  background-color: #3e444c;
+  border-radius: 999px;
+}
+
+switch:checked {
+  background-color: #e0a23a;
+}
+
+switch > slider {
+  background-color: #ece9e2;
+  border-radius: 999px;
+}
+
+/* Notebook tabs -------------------------------------------------------- */
+
+notebook > header {
+  background: transparent;
+  border: 0;
+  margin-bottom: 8px;
+}
+
+notebook > header > tabs > tab {
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: #a3a9b0;
+  font-weight: 600;
+  min-height: 28px;
+  padding: 4px 12px;
+}
+
+notebook > header > tabs > tab:hover {
+  background-color: #23272c;
+  color: #ece9e2;
+}
+
+notebook > header > tabs > tab:checked {
+  background-color: #23272c;
+  color: #e0a23a;
+}
+
+notebook > stack {
+  background: transparent;
+}
+
+/* Lists ---------------------------------------------------------------- */
+
+listbox,
+listbox.view,
+listbox.background,
+scrolledwindow,
+scrolledwindow > viewport,
+viewport,
+viewport.view {
+  background-color: transparent;
+  background-image: none;
+}
+
+listbox > row {
+  background: transparent;
+  border-radius: 7px;
+  padding: 2px 8px;
+}
+
+listbox > row:hover {
+  background-color: #23272c;
+}
+
+listbox > row:selected,
+listbox > row:selected:hover,
+listbox row:selected,
+listbox row:selected:hover {
+  background-color: rgba(224, 162, 58, 0.18);
+  background-image: none;
+  color: #ece9e2;
+}
+
+listbox > row:selected label,
+listbox row:selected label {
+  color: #ece9e2;
+}
+
+/* Clocks and captured material ---------------------------------------- */
+
+.clock-pill {
+  background-color: #23272c;
+  border: 1px solid #3e444c;
+  border-radius: 10px;
+  min-width: 76px;
+  padding: 2px 10px;
+}
+
+.clock-pill.dim-label {
+  color: #c6cbd1;
+}
+
+.clock-active {
+  background-color: rgba(224, 162, 58, 0.16);
+  border-color: #e0a23a;
+  color: #e0a23a;
+}
+
+.material-lead {
+  color: #7cc38e;
+  font-weight: 700;
+}
+
+/* Review table --------------------------------------------------------- */
+
+.review-table {
+  margin-top: 2px;
+}
+
+.review-table label {
+  color: #ece9e2;
+}
+
+.review-table .dim-label {
+  color: #a3a9b0;
+}
+
+.status-bar {
+  color: #a3a9b0;
+  font-size: 12px;
+}
+
+/* Scrollbars, separators, popovers ------------------------------------ */
+
+scrollbar {
+  background: transparent;
+  border: 0;
+}
+
+scrollbar slider {
+  background-color: #3e444c;
+  border-radius: 8px;
+  min-width: 8px;
+  min-height: 8px;
+}
+
+scrollbar slider:hover {
+  background-color: #5a6068;
+}
+
+separator {
+  background-color: #2e3238;
+  min-height: 1px;
+  min-width: 1px;
+}
+
+popover,
+popover > contents {
+  background-color: #1b1e22;
+  border: 1px solid #2e3238;
+  border-radius: 10px;
+  color: #ece9e2;
+}
+
+tooltip {
+  background-color: #23272c;
+  border-radius: 6px;
+  color: #ece9e2;
+}

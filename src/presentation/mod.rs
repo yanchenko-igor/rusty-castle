@@ -157,8 +157,18 @@ impl CapturedView {
         let draw_state = state.clone();
         area.set_draw_func(move |_, cr, _, _| {
             let state = draw_state.borrow();
+            if state.pieces.is_empty() {
+                return;
+            }
             let size = CAPTURE_ICON as f64;
             let step = size / 2.0;
+
+            // Black pieces would disappear against the dark panel, so the
+            // captured set sits on a quiet slate tray.
+            rounded_rect(cr, 0.0, 0.0, capture_width(&state.pieces) as f64, size, 6.0);
+            cr.set_source_rgb(0.788, 0.812, 0.839);
+            let _ = cr.fill();
+
             let mut x = 0.0;
             for (group, (letter, count)) in capture_runs(&state.pieces).iter().enumerate() {
                 if group > 0 {
@@ -200,6 +210,11 @@ impl CapturedView {
         if changed {
             self.points
                 .set_text(&lead.map(|points| format!("+{points}")).unwrap_or_default());
+            if lead.is_some() {
+                self.points.add_css_class("material-lead");
+            } else {
+                self.points.remove_css_class("material-lead");
+            }
             self.area.set_content_width(capture_width(captured));
             self.area.queue_draw();
         }
@@ -211,6 +226,7 @@ fn clock_label() -> gtk::Label {
     label.add_css_class("monospace");
     label.add_css_class("title-2");
     label.add_css_class("dim-label");
+    label.add_css_class("clock-pill");
     label.set_width_chars(6);
     label
 }
@@ -220,9 +236,11 @@ fn show_clock(label: &gtk::Label, text: &str, active: bool) {
         // The side to move is bold; the other clock is dimmed.
         label.set_markup(&format!("<b>{text}</b>"));
         label.remove_css_class("dim-label");
+        label.add_css_class("clock-active");
     } else {
         label.set_text(text);
         label.add_css_class("dim-label");
+        label.remove_css_class("clock-active");
     }
 }
 
@@ -251,6 +269,7 @@ impl ReviewView {
             .column_spacing(12)
             .row_spacing(2)
             .build();
+        table.add_css_class("review-table");
         table.set_halign(gtk::Align::Start);
 
         let corner = gtk::Label::new(Some("Move"));
@@ -334,6 +353,18 @@ impl ReviewView {
         self.status.set_text("");
         self.table.set_visible(true);
     }
+}
+
+fn rounded_rect(cr: &gtk4::cairo::Context, x: f64, y: f64, width: f64, height: f64, radius: f64) {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    let r = radius.min(width / 2.0).min(height / 2.0);
+    cr.new_path();
+    cr.arc(x + r, y + r, r, PI, PI + FRAC_PI_2);
+    cr.arc(x + width - r, y + r, r, PI + FRAC_PI_2, TAU);
+    cr.arc(x + width - r, y + height - r, r, 0.0, FRAC_PI_2);
+    cr.arc(x + r, y + height - r, r, FRAC_PI_2, PI);
+    cr.close_path();
 }
 
 /// A small grade badge for a review-table row.
@@ -636,14 +667,32 @@ impl App {
     }
 }
 
+/// Applies the application stylesheet and asks the platform for a dark base.
+fn install_style() {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    }
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(include_str!("style.css"));
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}
+
 fn build_ui(app: &Application) {
+    install_style();
+
     let session: Shared = Rc::new(RefCell::new(Session::default()));
     let engine: EngineSlot = Rc::new(RefCell::new(None));
     let run: RunSlot = Rc::new(RefCell::new(None));
 
     let board = DrawingArea::builder()
-        .content_width(560)
-        .content_height(560)
+        .content_width(360)
+        .content_height(360)
         .hexpand(true)
         .vexpand(true)
         .build();
@@ -652,6 +701,7 @@ fn build_ui(app: &Application) {
     status.set_xalign(0.0);
     status.set_selectable(true);
     status.add_css_class("monospace");
+    status.add_css_class("status-bar");
 
     let moves = ListBox::new();
     moves.set_selection_mode(gtk::SelectionMode::Single);
@@ -663,12 +713,13 @@ fn build_ui(app: &Application) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("Chess Studio")
-        .default_width(1180)
-        .default_height(820)
+        .default_width(1280)
+        .default_height(860)
         .build();
 
     let edit = gtk::ToggleButton::with_label("Edit");
     let run_button = gtk::Button::with_label("Run");
+    run_button.add_css_class("primary");
     run_button.set_sensitive(false);
     let results = gtk::Label::new(Some(""));
     results.set_xalign(0.0);
@@ -785,28 +836,57 @@ fn build_ui(app: &Application) {
     panel_stack.add_named(&build_analyze_panel(&app_state), Some("analyze"));
     panel_stack.add_named(&build_engines_panel(&app_state), Some("engines"));
 
+    let mode_title = gtk::Label::new(Some("Play"));
+    mode_title.add_css_class("mode-title");
+    let mode_hint = gtk::Label::new(Some("Board, clocks, and opponents"));
+    mode_hint.add_css_class("dim-label");
+    mode_hint.add_css_class("mode-hint");
+    let mode_header = gtk::Box::new(Orientation::Horizontal, 12);
+    mode_header.add_css_class("mode-header");
+    mode_header.append(&mode_title);
+    mode_header.append(&mode_hint);
+
     let view = gtk::Box::new(Orientation::Vertical, 0);
+    view.append(&mode_header);
     view.append(&board_and_panel(&app_state, &panel_stack));
     view.append(&build_move_strip(&app_state));
 
     let rail = gtk::Box::new(Orientation::Vertical, 6);
+    rail.add_css_class("rail");
     rail.set_width_request(72);
     rail.set_margin_top(12);
     rail.set_margin_bottom(12);
 
     let mark = gtk::Label::new(Some("\u{265E}"));
-    mark.add_css_class("title-1");
+    mark.add_css_class("app-mark");
+    mark.set_size_request(40, 40);
+    mark.set_halign(gtk::Align::Center);
+    mark.set_valign(gtk::Align::Center);
     mark.set_margin_bottom(14);
     rail.append(&mark);
 
     let mut group: Option<gtk::ToggleButton> = None;
-    for (name, label) in [
-        ("play", "Play"),
-        ("analyze", "Analyze"),
-        ("engines", "Engines"),
+    for (name, label, icon_name) in [
+        ("play", "Play", "media-playback-start-symbolic"),
+        ("analyze", "Analyze", "utilities-system-monitor-symbolic"),
+        ("engines", "Engines", "preferences-system-symbolic"),
     ] {
-        let button = gtk::ToggleButton::with_label(label);
+        let button = gtk::ToggleButton::new();
+        button.add_css_class("nav-button");
         button.set_width_request(60);
+        button.set_halign(gtk::Align::Center);
+        button.set_tooltip_text(Some(label));
+
+        let content = gtk::Box::new(Orientation::Vertical, 4);
+        content.set_halign(gtk::Align::Center);
+        let icon = gtk::Image::from_icon_name(icon_name);
+        icon.set_pixel_size(22);
+        let text = gtk::Label::new(Some(label));
+        text.add_css_class("nav-label");
+        content.append(&icon);
+        content.append(&text);
+        button.set_child(Some(&content));
+
         if let Some(previous) = &group {
             button.set_group(Some(previous));
         } else {
@@ -814,9 +894,17 @@ fn build_ui(app: &Application) {
             button.set_active(true);
         }
         let panel_stack = panel_stack.clone();
+        let mode_title = mode_title.clone();
+        let mode_hint = mode_hint.clone();
         button.connect_toggled(move |button| {
             if button.is_active() {
                 panel_stack.set_visible_child_name(name);
+                mode_title.set_text(label);
+                mode_hint.set_text(match name {
+                    "play" => "Board, clocks, and opponents",
+                    "analyze" => "Engine review and game history",
+                    _ => "UCI processes and options",
+                });
             }
         });
         rail.append(&button);
@@ -848,10 +936,11 @@ fn build_ui(app: &Application) {
 /// A board plus a context panel, the shape every mode shares.
 fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
     let board_area = gtk::Box::new(Orientation::Vertical, 4);
+    board_area.add_css_class("board-card");
     board_area.set_hexpand(true);
     board_area.set_vexpand(true);
     board_area.set_halign(gtk::Align::Center);
-    board_area.set_valign(gtk::Align::Center);
+    board_area.set_valign(gtk::Align::Start);
     // Black plays from the top of the board, white from the bottom.
     board_area.append(&player_row(
         &app.clock_display.black_captured,
@@ -863,15 +952,23 @@ fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
         &app.clock_display.white,
     ));
 
-    let row = gtk::Box::new(Orientation::Horizontal, 20);
+    let row = gtk::Box::new(Orientation::Horizontal, 24);
     row.set_hexpand(true);
     row.set_vexpand(true);
-    row.set_margin_top(16);
-    row.set_margin_bottom(16);
-    row.set_margin_start(16);
-    row.set_margin_end(16);
+    row.set_margin_top(12);
+    row.set_margin_bottom(20);
+    row.set_margin_start(24);
+    row.set_margin_end(24);
+    // The context panel can outgrow a short window; scroll it rather than
+    // letting the card clip its controls.
+    let panel_scroll = ScrolledWindow::builder()
+        .child(panel)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .vexpand(true)
+        .build();
     row.append(&board_area);
-    row.append(panel);
+    row.append(&panel_scroll);
     row
 }
 
@@ -895,12 +992,8 @@ fn player_row(captured: &CapturedView, clock: &gtk::Label) -> gtk::Box {
 /// controls.
 fn build_play_panel(app: &Rc<App>) -> gtk::Box {
     let panel = gtk::Box::new(Orientation::Vertical, 10);
-    panel.set_width_request(300);
-
-    let title = gtk::Label::new(Some("Play"));
-    title.set_xalign(0.0);
-    title.add_css_class("title-2");
-    panel.append(&title);
+    panel.add_css_class("panel-card");
+    panel.set_width_request(320);
 
     let tabs = gtk::Notebook::new();
     tabs.set_vexpand(true);
@@ -917,10 +1010,6 @@ fn build_play_panel(app: &Rc<App>) -> gtk::Box {
 /// The Game tab: clocks, variant, and the engine for ordinary play.
 fn build_game_tab(app: &Rc<App>) -> gtk::Box {
     let tab = gtk::Box::new(Orientation::Vertical, 10);
-    tab.set_margin_top(10);
-    tab.set_margin_bottom(10);
-    tab.set_margin_start(10);
-    tab.set_margin_end(10);
 
     // Clock control. The clocks themselves sit above and below the board.
     let clock_bar = gtk::Box::new(Orientation::Horizontal, 6);
@@ -1007,10 +1096,6 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
 /// The Tournament tab: create, run, and cancel a tournament.
 fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
     let tab = gtk::Box::new(Orientation::Vertical, 10);
-    tab.set_margin_top(10);
-    tab.set_margin_bottom(10);
-    tab.set_margin_start(10);
-    tab.set_margin_end(10);
 
     let hint = gtk::Label::new(Some("Round-robin between engines or against you."));
     hint.set_xalign(0.0);
@@ -1033,9 +1118,9 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
     tab.append(&tournament_row);
 
     // One switch per participant: human or computer.
-    let players_label = gtk::Label::new(Some("Players"));
+    let players_label = gtk::Label::new(Some("PLAYERS"));
     players_label.set_xalign(0.0);
-    players_label.add_css_class("dim-label");
+    players_label.add_css_class("eyebrow");
     tab.append(&players_label);
 
     let players = gtk::Box::new(Orientation::Vertical, 4);
@@ -1072,17 +1157,13 @@ fn build_tournament_tab(app: &Rc<App>) -> gtk::Box {
 /// Analyze: engine output, import, and export.
 fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     let panel = gtk::Box::new(Orientation::Vertical, 10);
-    panel.set_width_request(300);
-
-    let title = gtk::Label::new(Some("Analyze"));
-    title.set_xalign(0.0);
-    title.add_css_class("title-2");
-    panel.append(&title);
+    panel.add_css_class("panel-card");
+    panel.set_width_request(320);
 
     // Every game played, listed so one can be chosen for review.
-    let games_label = gtk::Label::new(Some("Game history"));
+    let games_label = gtk::Label::new(Some("GAME HISTORY"));
     games_label.set_xalign(0.0);
-    games_label.add_css_class("dim-label");
+    games_label.add_css_class("eyebrow");
     panel.append(&games_label);
 
     let games_scroll = ScrolledWindow::builder()
@@ -1172,6 +1253,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
 
     // Reviews the whole game: every move is graded after one engine sweep.
     let review_button = gtk::Button::with_label("Review game");
+    review_button.add_css_class("primary");
     panel.append(&review_button);
     panel.append(&review_view.container);
     {
@@ -1397,12 +1479,8 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
 /// Engines: the engine list and how to add one.
 fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     let panel = gtk::Box::new(Orientation::Vertical, 10);
-    panel.set_width_request(300);
-
-    let title = gtk::Label::new(Some("Engines"));
-    title.set_xalign(0.0);
-    title.add_css_class("title-2");
-    panel.append(&title);
+    panel.add_css_class("panel-card");
+    panel.set_width_request(320);
 
     let current = gtk::Label::new(Some("No engine running"));
     current.set_xalign(0.0);
@@ -1418,6 +1496,7 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     // One button reads the command, launches the engine, and shows the
     // options it reports. No separate save step.
     let detect = gtk::Button::with_label("Load engine");
+    detect.add_css_class("primary");
     panel.append(&detect);
 
     // Search depth: the single most useful setting, always available.
@@ -1431,9 +1510,9 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     panel.append(&depth_row);
 
     // Engine options, filled in once an engine reports them.
-    let options_label = gtk::Label::new(Some("Options"));
+    let options_label = gtk::Label::new(Some("OPTIONS"));
     options_label.set_xalign(0.0);
-    options_label.add_css_class("dim-label");
+    options_label.add_css_class("eyebrow");
     panel.append(&options_label);
 
     let options_box = gtk::Box::new(Orientation::Vertical, 4);
@@ -1561,13 +1640,15 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
 /// The move strip: navigation and the move list, always in the same place.
 fn build_move_strip(app: &Rc<App>) -> gtk::Box {
     let strip = gtk::Box::new(Orientation::Vertical, 6);
-    strip.set_margin_start(16);
-    strip.set_margin_end(16);
-    strip.set_margin_bottom(12);
+    strip.add_css_class("move-strip");
+    strip.set_margin_start(24);
+    strip.set_margin_end(24);
+    strip.set_margin_bottom(16);
 
     let nav = gtk::Box::new(Orientation::Horizontal, 4);
     for (label, action) in [("|<", 0u8), ("<", 1), (">", 2), (">|", 3)] {
         let button = gtk::Button::with_label(label);
+        button.add_css_class("nav-control");
         let session = app.session.clone();
         let board = app.board.clone();
         let moves = app.moves.clone();
