@@ -1046,7 +1046,7 @@ fn build_ui(app: &Application) {
     // A widget can have a single parent, so the board is not duplicated.
     let panel_stack = gtk::Stack::new();
     panel_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
-    panel_stack.set_valign(gtk::Align::Start);
+    panel_stack.set_valign(gtk::Align::Fill);
     // Use the active page's height, so a taller Analyze/Engines page does not
     // make the Play setup scroll when it already fits.
     panel_stack.set_vhomogeneous(false);
@@ -1068,19 +1068,7 @@ fn build_ui(app: &Application) {
     view.set_hexpand(true);
     view.set_vexpand(true);
     view.append(&mode_header);
-    // Centre the board and context panel between the header and the move
-    // strip, so a tall window does not leave one huge dead zone above the
-    // moves.
-    let row_holder = gtk::Box::new(Orientation::Vertical, 0);
-    row_holder.set_vexpand(true);
-    let top_gap = gtk::Box::new(Orientation::Vertical, 0);
-    top_gap.set_vexpand(true);
-    let bottom_gap = gtk::Box::new(Orientation::Vertical, 0);
-    bottom_gap.set_vexpand(true);
-    row_holder.append(&top_gap);
-    row_holder.append(&board_and_panel(&app_state, &panel_stack));
-    row_holder.append(&bottom_gap);
-    view.append(&row_holder);
+    view.append(&board_and_panel(&app_state, &panel_stack));
     view.append(&build_move_strip(&app_state));
 
     let rail = gtk::Box::new(Orientation::Vertical, 6);
@@ -1188,7 +1176,7 @@ fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
 
     let row = gtk::Box::new(Orientation::Horizontal, 20);
     row.set_hexpand(false);
-    row.set_vexpand(false);
+    row.set_vexpand(true);
     row.set_halign(gtk::Align::Center);
     row.set_margin_top(12);
     row.set_margin_bottom(20);
@@ -1572,7 +1560,8 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
 
     let games_scroll = ScrolledWindow::builder()
         .child(&app.games_list)
-        .min_content_height(140)
+        .min_content_height(80)
+        .vexpand(true)
         .build();
     panel.append(&games_scroll);
 
