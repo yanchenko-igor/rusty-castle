@@ -94,7 +94,17 @@ fn capture_positions(session: &Session, ply: usize) -> Vec<Position> {
     let stored: Vec<Position> = (0..=ply)
         .filter_map(|index| session.position_at(index).cloned())
         .collect();
-    if stored.len() <= 1 || !stored.windows(2).all(|pair| pair[0] == pair[1]) {
+    if stored.len() <= 1 {
+        return stored;
+    }
+    // External/tournament streaming records every ply with the final position
+    // while position 0 keeps the real start. A normal game never repeats a
+    // position after a legal move, so this shape means the records are stale.
+    let final_position = stored.last().expect("not empty");
+    if !stored[1..]
+        .iter()
+        .all(|position| position == final_position)
+    {
         return stored;
     }
 

@@ -112,3 +112,56 @@ fn streamed_games_recover_captures_from_san() {
     assert_eq!(captures.white, ['p']);
     assert_eq!(captures.white_lead(), Some(1));
 }
+
+#[test]
+fn streamed_games_recover_captures_for_both_sides() {
+    use rs_board::domain::Position;
+
+    let sans = ["e4", "d5", "exd5", "Qxd5", "Nc3", "Qd8"];
+    let mut position = Position::default();
+    for san in sans {
+        position = position.play_san(san).expect(san);
+    }
+    let mut session = Session::default();
+    session.start_external_game(Position::default());
+    session.replace_external_history(
+        &sans.iter().map(|san| (*san).to_owned()).collect::<Vec<_>>(),
+        position,
+    );
+
+    let captures = captured(&session);
+    assert_eq!(captures.white, ['p'], "White took a black pawn");
+    assert_eq!(captures.black, ['p'], "Black took a white pawn");
+    assert_eq!(captures.lead, 0);
+}
+
+#[test]
+fn streamed_tournament_games_with_openings_keep_both_sides_captures() {
+    use rs_board::domain::Position;
+
+    // 1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.Ng5 d5 5.exd5 Nxd5
+    let opening = ["e4", "e5"];
+    let all = [
+        "e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "Ng5", "d5", "exd5", "Nxd5",
+    ];
+    let mut post_opening = Position::default();
+    for san in opening {
+        post_opening = post_opening.play_san(san).expect(san);
+    }
+    let mut final_position = Position::default();
+    for san in all {
+        final_position = final_position.play_san(san).expect(san);
+    }
+
+    let mut session = Session::default();
+    session.start_external_game(post_opening);
+    session.replace_external_history(
+        &all.iter().map(|san| (*san).to_owned()).collect::<Vec<_>>(),
+        final_position,
+    );
+
+    let captures = captured(&session);
+    assert_eq!(captures.white, ['p'], "White took a black pawn");
+    assert_eq!(captures.black, ['p'], "Black took a white pawn");
+    assert_eq!(captures.lead, 0);
+}
