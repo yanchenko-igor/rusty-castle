@@ -10,6 +10,7 @@ use crate::{
     adapters::pgn::{Game, parse_pgn, write_pgn},
     application::clock::RecordedClock,
     application::review::Review,
+    domain::Position,
 };
 
 /// The PGN tag that carries a game's review.
@@ -101,6 +102,23 @@ impl HistoryEntry {
     }
 }
 
+/// Whether two start FENs describe the same position.
+///
+/// A Chess960 position can be written with Shredder castling letters and then
+/// normalize to X-FEN (or vice versa) when reloaded. Comparing the positions
+/// instead of the strings keeps saved reviews attached to their games.
+fn same_start(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) if a == b => true,
+        (Some(a), Some(b)) => match (Position::from_fen(a), Position::from_fen(b)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Every game played, newest last.
 #[derive(Clone, Debug, Default)]
 pub struct GameHistory {
@@ -161,7 +179,7 @@ impl GameHistory {
         let Some(entry) = self.entries.get_mut(index) else {
             return false;
         };
-        if entry.moves.as_slice() != moves || entry.start_fen.as_deref() != start_fen {
+        if entry.moves.as_slice() != moves || !same_start(entry.start_fen.as_deref(), start_fen) {
             return false;
         }
         entry.review = Some(review);

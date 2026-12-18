@@ -3685,7 +3685,14 @@ fn rebuild_games_list(list: &ListBox, history: &crate::application::history::Gam
 
 #[cfg(test)]
 mod tests {
-    use super::{CAPTURE_GROUP_GAP, CAPTURE_ICON, capture_runs, capture_width};
+    use super::{CAPTURE_GROUP_GAP, CAPTURE_ICON, capture_runs, capture_width, save_review};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::adapters::history_store::HistoryStore;
+    use crate::application::Session;
+    use crate::application::history::{GameHistory, HistoryEntry};
+    use crate::application::review::Review;
 
     #[test]
     fn captured_runs_group_identical_pieces() {
@@ -3705,6 +3712,50 @@ mod tests {
         assert_eq!(
             capture_width(&['p', 'q']),
             CAPTURE_ICON * 2 + CAPTURE_GROUP_GAP.ceil() as i32
+        );
+    }
+
+    #[test]
+    fn a_chess960_review_is_saved_after_fen_normalization() {
+        let shredder = "rqnnkbbr/pppppppp/8/8/8/8/PPPPPPPP/RQNNKBBR w HAha - 0 1";
+        let mut history = GameHistory::new();
+        history
+            .record(HistoryEntry {
+                source: "Local game".to_owned(),
+                white: "White".to_owned(),
+                black: "Black".to_owned(),
+                result: "*".to_owned(),
+                moves: vec!["e4".to_owned()],
+                start_fen: Some(shredder.to_owned()),
+                clock: None,
+                review: None,
+            })
+            .expect("record");
+        let history = Rc::new(RefCell::new(history));
+        let store = Rc::new(RefCell::new(HistoryStore::open_in_memory().expect("store")));
+
+        // Reloading the game normalizes this start FEN to X-FEN, so the saved
+        // review must be matched by position rather than by exact string.
+        let mut session = Session::default();
+        session.import_fen(shredder).expect("import");
+        session.play_san_move("e4").expect("replay");
+        assert!(save_review(
+            &store,
+            &history,
+            &session,
+            Some(0),
+            &Review::default()
+        ));
+        assert!(history.borrow().get(0).expect("game").review.is_some());
+        assert!(
+            store
+                .borrow()
+                .load()
+                .expect("load")
+                .get(0)
+                .expect("game")
+                .review
+                .is_some()
         );
     }
 }

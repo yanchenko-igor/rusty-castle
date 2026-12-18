@@ -216,3 +216,22 @@ fn fn02_a_long_review_survives_the_pgn_round_trip() {
     assert_eq!(restored.moves, sans);
     assert_eq!(restored.review, Some(review));
 }
+
+#[test]
+fn fn02_attach_review_accepts_an_equivalent_chess960_start_fen() {
+    use rusty_castle::application::review::Review;
+
+    // The same Chess960 position written with Shredder castling letters and
+    // normalized X-FEN. Reloading a game normalizes the FEN, so attaching the
+    // review must compare positions rather than spelling.
+    let shredder = "rqnnkbbr/pppppppp/8/8/8/8/PPPPPPPP/RQNNKBBR w HAha - 0 1";
+    let xfen = "rqnnkbbr/pppppppp/8/8/8/8/PPPPPPPP/RQNNKBBR w KQkq - 0 1";
+
+    let mut game = entry("A", "B", &["e4"]);
+    game.start_fen = Some(shredder.to_owned());
+    let mut history = GameHistory::new();
+    history.record(game).expect("record");
+
+    assert!(history.attach_review(0, &["e4".to_owned()], Some(xfen), Review::default()));
+    assert!(history.get(0).expect("game").review.is_some());
+}
