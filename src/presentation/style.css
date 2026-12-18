@@ -23,7 +23,7 @@ label {
 }
 
 .dim-label {
-  color: #b1b7be;
+  color: #b8bec5;
   opacity: 1;
 }
 
@@ -32,7 +32,7 @@ label {
 }
 
 .eyebrow {
-  color: #b1b7be;
+  color: #b8bec5;
   font-size: 11px;
   font-weight: 700;
 }
@@ -375,7 +375,7 @@ list row:selected label {
 }
 
 .status-bar {
-  color: #b1b7be;
+  color: #b8bec5;
   font-size: 12px;
 }
 
@@ -461,4 +461,34 @@ tooltip {
   background-color: rgba(224, 162, 58, 0.16);
   border-color: #e0a23a;
   color: #e0a23a;
+}
+
+/* Engine presets ------------------------------------------------------- */
+
+.preset-card {
+  background-color: #171a1e;
+  border: 1px solid #2e3238;
+  border-radius: 12px;
+  min-height: 64px;
+  padding: 10px 12px;
+}
+
+.preset-card:hover {
+  background-color: #23272c;
+  border-color: #5a6068;
+}
+
+.preset-card.preset-active {
+  background-color: rgba(224, 162, 58, 0.12);
+  border-color: #e0a23a;
+}
+
+.preset-card.preset-active .title-3 {
+  color: #e0a23a;
+}
+
+.preset-name {
+  font-size: 18px;
+  font-weight: 700;
+  min-height: 38px;
 }

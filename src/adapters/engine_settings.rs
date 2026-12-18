@@ -20,6 +20,10 @@ pub const DEPTH_KEY: &str = "engine.depth";
 const OPTION_PREFIX: &str = "engine.option.";
 /// Preference key for the last used play time control.
 pub const TIME_CONTROL_KEY: &str = "play.time_control";
+/// Preference keys for engine presets.
+const PRESETS_COUNT_KEY: &str = "engine.presets.count";
+const PRESET_DEFAULT_KEY: &str = "engine.presets.default";
+const PRESET_PREFIX: &str = "engine.preset.";
 
 /// The engine configuration that survives restarts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +41,13 @@ impl Default for EngineSettings {
             options: OptionValues::default(),
         }
     }
+}
+
+/// One named engine configuration in the preset list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnginePreset {
+    pub name: String,
+    pub settings: EngineSettings,
 }
 
 /// Reads and writes engine settings from the preferences file.
@@ -92,6 +103,94 @@ impl EngineSettingsStore {
             depth,
             options,
         }
+    }
+
+    /// The saved engine presets, in display order.
+    pub fn presets(&self) -> Vec<EnginePreset> {
+        let count = self
+            .preferences
+            .get(PRESETS_COUNT_KEY)
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut presets = Vec::with_capacity(count);
+        for index in 0..count {
+            let base = format!("{PRESET_PREFIX}{index}.");
+            let name = self
+                .preferences
+                .get(&format!("{base}name"))
+                .unwrap_or("Engine")
+                .to_owned();
+            let command = self
+                .preferences
+                .get(&format!("{base}command"))
+                .unwrap_or_default()
+                .to_owned();
+            let depth = self
+                .preferences
+                .get(&format!("{base}depth"))
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(4)
+                .clamp(1, 40);
+            let options_prefix = format!("{base}option.");
+            let mut options = OptionValues::default();
+            for (key, value) in self.preferences.iter() {
+                if let Some(name) = key.strip_prefix(&options_prefix) {
+                    options.set(name, value);
+                }
+            }
+            presets.push(EnginePreset {
+                name,
+                settings: EngineSettings {
+                    command,
+                    depth,
+                    options,
+                },
+            });
+        }
+        presets
+    }
+
+    /// The index of the default preset, if one was saved.
+    pub fn default_preset(&self) -> Option<usize> {
+        self.preferences
+            .get(PRESET_DEFAULT_KEY)
+            .and_then(|value| value.parse().ok())
+    }
+
+    /// Replaces the preset list and the default selection.
+    pub fn save_presets(&mut self, presets: &[EnginePreset], default: usize) -> Result<(), Error> {
+        let stale: Vec<String> = self
+            .preferences
+            .iter()
+            .filter(|(key, _)| key.starts_with(PRESET_PREFIX) || key.starts_with("engine.presets."))
+            .map(|(key, _)| key.to_owned())
+            .collect();
+        for key in stale {
+            self.preferences.remove(&key);
+        }
+        self.preferences
+            .set(PRESETS_COUNT_KEY, &presets.len().to_string());
+        let default = if presets.is_empty() {
+            0
+        } else {
+            default.min(presets.len() - 1)
+        };
+        self.preferences
+            .set(PRESET_DEFAULT_KEY, &default.to_string());
+        for (index, preset) in presets.iter().enumerate() {
+            let base = format!("{PRESET_PREFIX}{index}.");
+            self.preferences.set(&format!("{base}name"), &preset.name);
+            self.preferences
+                .set(&format!("{base}command"), &preset.settings.command);
+            self.preferences.set(
+                &format!("{base}depth"),
+                &preset.settings.depth.clamp(1, 40).to_string(),
+            );
+            for (name, value) in preset.settings.options.iter() {
+                self.preferences.set(&format!("{base}option.{name}"), value);
+            }
+        }
+        self.preferences.save(&self.path)
     }
 
     /// A previously stored play time control, if any.

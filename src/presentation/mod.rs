@@ -440,6 +440,21 @@ impl SideChoice {
     }
 }
 
+/// A readable default name for a preset created from an engine command.
+fn preset_name(command: &str) -> String {
+    let binary = command.split_whitespace().next().unwrap_or("Engine");
+    let name = std::path::Path::new(binary)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(binary);
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    if name.is_empty() {
+        "Engine".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Shared state the views read and write.
 struct App {
     session: Shared,
@@ -465,6 +480,10 @@ struct App {
     engine_options: Rc<RefCell<crate::application::engine_options::OptionValues>>,
     /// Where the engine configuration above is persisted.
     engine_settings: Rc<RefCell<crate::adapters::engine_settings::EngineSettingsStore>>,
+    /// Named engine configurations for quick switching.
+    engine_presets: Rc<RefCell<Vec<crate::adapters::engine_settings::EnginePreset>>>,
+    /// The preset used by default.
+    default_preset: Rc<std::cell::Cell<usize>>,
     /// The tournament Run button, re-enabled when a game ends.
     run_button: gtk::Button,
     /// Standings and finished games, shown after each game.
@@ -532,7 +551,73 @@ impl App {
             depth: self.depth.get(),
             options: self.engine_options.borrow().clone(),
         };
-        let _ = self.engine_settings.borrow_mut().save(&settings);
+        let index = self.default_preset.get();
+        let mut presets = self.engine_presets.borrow_mut();
+        if let Some(preset) = presets.get_mut(index) {
+            preset.settings = settings.clone();
+        }
+        let mut store = self.engine_settings.borrow_mut();
+        let _ = store.save(&settings);
+        let _ = store.save_presets(&presets, index);
+    }
+
+    /// Persists the preset list and default selection.
+    fn save_presets(&self) {
+        let presets = self.engine_presets.borrow();
+        let index = self.default_preset.get();
+        let _ = self
+            .engine_settings
+            .borrow_mut()
+            .save_presets(&presets, index);
+    }
+
+    /// Makes one preset active and applies it to the engine fields.
+    fn apply_preset(&self, index: usize) {
+        let Some(preset) = self.engine_presets.borrow().get(index).cloned() else {
+            return;
+        };
+        *self.engine_command.borrow_mut() = preset.settings.command.clone();
+        self.depth.set(preset.settings.depth);
+        *self.engine_options.borrow_mut() = preset.settings.options.clone();
+        self.default_preset.set(index);
+        self.stop_engine();
+        self.save_engine_settings();
+    }
+
+    fn add_preset(&self) {
+        let mut presets = self.engine_presets.borrow_mut();
+        let index = presets.len();
+        presets.push(crate::adapters::engine_settings::EnginePreset {
+            name: format!("Engine {}", index + 1),
+            settings: crate::adapters::engine_settings::EngineSettings::default(),
+        });
+        drop(presets);
+        self.apply_preset(index);
+    }
+
+    fn remove_preset(&self, index: usize) {
+        let mut presets = self.engine_presets.borrow_mut();
+        if index >= presets.len() {
+            return;
+        }
+        presets.remove(index);
+        let next = if presets.is_empty() {
+            0
+        } else {
+            index.min(presets.len() - 1)
+        };
+        drop(presets);
+        if self.engine_presets.borrow().is_empty() {
+            *self.engine_command.borrow_mut() = String::new();
+            self.depth.set(4);
+            *self.engine_options.borrow_mut() =
+                crate::application::engine_options::OptionValues::default();
+            self.default_preset.set(0);
+            self.stop_engine();
+            self.save_engine_settings();
+        } else {
+            self.apply_preset(next);
+        }
     }
 
     /// Persists the last used play time control.
@@ -936,7 +1021,7 @@ fn build_ui(app: &Application) {
     let clock_display = ClockView::new();
 
     let engine_settings_path = crate::adapters::preferences::default_path();
-    let engine_store =
+    let mut engine_store =
         match crate::adapters::engine_settings::EngineSettingsStore::open(&engine_settings_path) {
             Ok(store) => store,
             Err(_) => crate::adapters::engine_settings::EngineSettingsStore::new(
@@ -944,7 +1029,27 @@ fn build_ui(app: &Application) {
                 crate::adapters::preferences::Preferences::default(),
             ),
         };
-    let engine_settings = engine_store.settings();
+    let mut engine_presets = engine_store.presets();
+    if engine_presets.is_empty() {
+        let settings = engine_store.settings();
+        if !settings.command.trim().is_empty() {
+            engine_presets.push(crate::adapters::engine_settings::EnginePreset {
+                name: preset_name(&settings.command),
+                settings,
+            });
+            let _ = engine_store.save_presets(&engine_presets, 0);
+        }
+    }
+    let default_preset = engine_store.default_preset().unwrap_or(0);
+    let default_preset = if engine_presets.is_empty() {
+        0
+    } else {
+        default_preset.min(engine_presets.len() - 1)
+    };
+    let engine_settings = engine_presets
+        .get(default_preset)
+        .map(|preset| preset.settings.clone())
+        .unwrap_or_else(|| engine_store.settings());
     let saved_time_control = engine_store
         .time_control()
         .and_then(|value| TimeControl::from_key(&value))
@@ -965,6 +1070,8 @@ fn build_ui(app: &Application) {
         depth: Rc::new(std::cell::Cell::new(engine_settings.depth)),
         engine_options: Rc::new(RefCell::new(engine_settings.options.clone())),
         engine_settings: Rc::new(RefCell::new(engine_store)),
+        engine_presets: Rc::new(RefCell::new(engine_presets)),
+        default_preset: Rc::new(std::cell::Cell::new(default_preset)),
         run_button: run_button.clone(),
         results: results.clone(),
         games_list: games_list.clone(),
@@ -1053,7 +1160,6 @@ fn build_ui(app: &Application) {
     panel_stack.set_vhomogeneous(false);
     panel_stack.add_named(&build_play_panel(&app_state), Some("play"));
     panel_stack.add_named(&build_analyze_panel(&app_state), Some("analyze"));
-    panel_stack.add_named(&build_engines_panel(&app_state), Some("engines"));
 
     let mode_title = gtk::Label::new(Some("Play"));
     mode_title.add_css_class("mode-title");
@@ -1065,12 +1171,23 @@ fn build_ui(app: &Application) {
     mode_header.append(&mode_title);
     mode_header.append(&mode_hint);
 
+    let board_page = board_and_panel(&app_state, &panel_stack);
+    let engines_page = build_engines_screen(&app_state);
+    let content_stack = gtk::Stack::new();
+    content_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+    content_stack.set_vhomogeneous(false);
+    content_stack.set_vexpand(true);
+    content_stack.set_hexpand(true);
+    content_stack.add_named(&board_page, Some("board"));
+    content_stack.add_named(&engines_page, Some("engines"));
+
+    let move_strip = build_move_strip(&app_state);
     let view = gtk::Box::new(Orientation::Vertical, 0);
     view.set_hexpand(true);
     view.set_vexpand(true);
     view.append(&mode_header);
-    view.append(&board_and_panel(&app_state, &panel_stack));
-    view.append(&build_move_strip(&app_state));
+    view.append(&content_stack);
+    view.append(&move_strip);
 
     let rail = gtk::Box::new(Orientation::Vertical, 6);
     rail.add_css_class("rail");
@@ -1115,17 +1232,26 @@ fn build_ui(app: &Application) {
             button.set_active(true);
         }
         let panel_stack = panel_stack.clone();
+        let content_stack = content_stack.clone();
+        let move_strip = move_strip.clone();
         let mode_title = mode_title.clone();
         let mode_hint = mode_hint.clone();
         button.connect_toggled(move |button| {
             if button.is_active() {
-                panel_stack.set_visible_child_name(name);
                 mode_title.set_text(label);
                 mode_hint.set_text(match name {
                     "play" => "Board, clocks, and opponents",
                     "analyze" => "Engine review and game history",
-                    _ => "UCI processes and options",
+                    _ => "Engine presets and the default engine",
                 });
+                if name == "engines" {
+                    content_stack.set_visible_child_name("engines");
+                    move_strip.set_visible(false);
+                } else {
+                    content_stack.set_visible_child_name("board");
+                    panel_stack.set_visible_child_name(name);
+                    move_strip.set_visible(true);
+                }
             }
         });
         rail.append(&button);
@@ -1867,165 +1993,343 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     panel
 }
 
-/// Engines: the engine list and how to add one.
-fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
-    let panel = gtk::Box::new(Orientation::Vertical, 10);
-    panel.add_css_class("panel-card");
-    panel.set_width_request(300);
+/// The Engines screen: a preset list on the left, settings on the right.
+#[derive(Clone)]
+struct EngineScreen {
+    list: gtk::Box,
+    detail: gtk::Box,
+}
 
-    let current = gtk::Label::new(Some("No engine running"));
-    current.set_xalign(0.0);
-    current.set_wrap(true);
-    panel.append(&current);
+fn build_engines_screen(app: &Rc<App>) -> gtk::Box {
+    let root = gtk::Box::new(Orientation::Horizontal, 20);
+    root.set_hexpand(true);
+    root.set_vexpand(true);
+    root.set_margin_top(24);
+    root.set_margin_bottom(24);
+    root.set_margin_start(24);
+    root.set_margin_end(24);
 
-    let entry = gtk::Entry::builder()
-        .placeholder_text("Engine command")
+    let left = gtk::Box::new(Orientation::Vertical, 10);
+    left.add_css_class("panel-card");
+    left.set_width_request(340);
+    left.append(&section_label("ENGINE PRESETS"));
+
+    let note = gtk::Label::new(Some(
+        "Click a preset to make it the default for games and analysis.",
+    ));
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim-label");
+    left.append(&note);
+
+    let list = gtk::Box::new(Orientation::Vertical, 6);
+    let list_scroll = ScrolledWindow::builder()
+        .child(&list)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
         .build();
-    entry.set_text(&app.engine_command.borrow().clone());
-    panel.append(&entry);
+    left.append(&list_scroll);
 
-    // One button reads the command, launches the engine, and shows the
-    // options it reports. No separate save step.
-    let detect = gtk::Button::with_label("Load engine");
-    detect.add_css_class("primary");
-    panel.append(&detect);
+    let add = gtk::Button::with_label("+ Add engine");
+    add.add_css_class("primary");
+    left.append(&add);
 
-    // Search depth: the single most useful setting, always available.
-    let depth_row = gtk::Box::new(Orientation::Horizontal, 6);
-    let depth_label = gtk::Label::new(Some("Depth"));
-    depth_label.set_xalign(0.0);
+    let right = gtk::Box::new(Orientation::Vertical, 10);
+    right.add_css_class("panel-card");
+    right.set_hexpand(true);
+    let detail = gtk::Box::new(Orientation::Vertical, 10);
+    let detail_scroll = ScrolledWindow::builder()
+        .child(&detail)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .build();
+    right.append(&detail_scroll);
+
+    root.append(&left);
+    root.append(&right);
+
+    let screen = Rc::new(EngineScreen { list, detail });
+    {
+        let app = app.clone();
+        let screen = screen.clone();
+        add.connect_clicked(move |_| {
+            app.add_preset();
+            rebuild_engine_screen(&app, &screen);
+        });
+    }
+    rebuild_engine_screen(app, &screen);
+    root
+}
+
+fn rebuild_engine_screen(app: &Rc<App>, screen: &Rc<EngineScreen>) {
+    rebuild_preset_list(app, screen);
+    rebuild_preset_detail(app, screen);
+}
+
+fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
+    while let Some(child) = screen.list.first_child() {
+        screen.list.remove(&child);
+    }
+    let presets = app.engine_presets.borrow().clone();
+    let default = app.default_preset.get();
+    if presets.is_empty() {
+        let empty = gtk::Label::new(Some("No engine presets yet. Add one to get started."));
+        empty.set_xalign(0.0);
+        empty.set_wrap(true);
+        empty.add_css_class("dim-label");
+        screen.list.append(&empty);
+        return;
+    }
+
+    for (index, preset) in presets.iter().enumerate() {
+        let card = gtk::Button::new();
+        card.add_css_class("preset-card");
+        if index == default {
+            card.add_css_class("preset-active");
+        }
+        card.set_tooltip_text(Some("Make this the default engine preset"));
+
+        let content = gtk::Box::new(Orientation::Vertical, 4);
+        let name = gtk::Label::new(Some(&preset.name));
+        name.set_xalign(0.0);
+        name.add_css_class("title-3");
+
+        let command_text = if preset.settings.command.trim().is_empty() {
+            "No command configured".to_owned()
+        } else {
+            preset.settings.command.clone()
+        };
+        let command = gtk::Label::new(Some(&command_text));
+        command.set_xalign(0.0);
+        command.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        command.set_max_width_chars(40);
+        command.add_css_class("monospace");
+        command.add_css_class("dim-label");
+
+        let footer = gtk::Box::new(Orientation::Horizontal, 6);
+        let status = gtk::Label::new(Some(if index == default {
+            "DEFAULT"
+        } else {
+            "Click to use"
+        }));
+        status.set_xalign(0.0);
+        status.set_hexpand(true);
+        if index == default {
+            status.add_css_class("eyebrow");
+        } else {
+            status.add_css_class("dim-label");
+        }
+        let depth = gtk::Label::new(Some(&format!("depth {}", preset.settings.depth)));
+        depth.add_css_class("monospace");
+        depth.add_css_class("dim-label");
+        footer.append(&status);
+        footer.append(&depth);
+
+        content.append(&name);
+        content.append(&command);
+        content.append(&footer);
+        card.set_child(Some(&content));
+
+        let app = app.clone();
+        let screen_for_click = screen.clone();
+        card.connect_clicked(move |_| {
+            app.apply_preset(index);
+            rebuild_engine_screen(&app, &screen_for_click);
+        });
+        screen.list.append(&card);
+    }
+}
+
+fn rebuild_preset_detail(app: &Rc<App>, screen: &Rc<EngineScreen>) {
+    while let Some(child) = screen.detail.first_child() {
+        screen.detail.remove(&child);
+    }
+    let presets = app.engine_presets.borrow().clone();
+    let index = app.default_preset.get();
+    let Some(preset) = presets.get(index).cloned() else {
+        let empty = gtk::Label::new(Some(
+            "Add an engine preset, or select one on the left, to configure it here.",
+        ));
+        empty.set_xalign(0.0);
+        empty.set_wrap(true);
+        empty.add_css_class("dim-label");
+        screen.detail.append(&empty);
+        return;
+    };
+
+    // Name, default marker, and delete.
+    let header = gtk::Box::new(Orientation::Horizontal, 8);
+    let name_entry = gtk::Entry::new();
+    name_entry.add_css_class("preset-name");
+    name_entry.set_text(&preset.name);
+    name_entry.set_hexpand(true);
+    header.append(&name_entry);
+    let delete = gtk::Button::with_label("Delete");
+    header.append(&delete);
+    screen.detail.append(&header);
+
+    {
+        let app = app.clone();
+        name_entry.connect_changed(move |entry| {
+            let mut presets = app.engine_presets.borrow_mut();
+            if let Some(preset) = presets.get_mut(index) {
+                preset.name = entry.text().to_string();
+            }
+            drop(presets);
+            app.save_presets();
+        });
+    }
+    {
+        let app = app.clone();
+        let screen = screen.clone();
+        name_entry.connect_activate(move |_| rebuild_preset_list(&app, &screen));
+    }
+    {
+        let app = app.clone();
+        let screen = screen.clone();
+        delete.connect_clicked(move |_| {
+            app.remove_preset(index);
+            rebuild_engine_screen(&app, &screen);
+        });
+    }
+
+    // Command.
+    screen.detail.append(&section_label("COMMAND"));
+    let command_entry = gtk::Entry::new();
+    command_entry.set_text(&preset.settings.command);
+    command_entry.add_css_class("monospace");
+    screen.detail.append(&command_entry);
+    {
+        let app = app.clone();
+        command_entry.connect_changed(move |entry| {
+            *app.engine_command.borrow_mut() = entry.text().to_string();
+            app.save_engine_settings();
+        });
+    }
+    {
+        let app = app.clone();
+        let screen = screen.clone();
+        command_entry.connect_activate(move |_| rebuild_preset_list(&app, &screen));
+    }
+
+    // Search depth.
+    let depth_row = gtk::Box::new(Orientation::Horizontal, 8);
+    depth_row.append(&section_label("DEPTH"));
     let depth_spin = gtk::SpinButton::with_range(1.0, 40.0, 1.0);
-    depth_spin.set_value(app.depth.get() as f64);
-    depth_row.append(&depth_label);
+    depth_spin.set_value(preset.settings.depth as f64);
+    depth_spin.set_hexpand(false);
     depth_row.append(&depth_spin);
-    panel.append(&depth_row);
-
-    // Engine options, filled in once an engine reports them.
-    let options_label = gtk::Label::new(Some("OPTIONS"));
-    options_label.set_xalign(0.0);
-    options_label.add_css_class("eyebrow");
-    panel.append(&options_label);
-
-    let options_box = gtk::Box::new(Orientation::Vertical, 4);
-    panel.append(&options_box);
-
+    screen.detail.append(&depth_row);
     {
         let app = app.clone();
         depth_spin.connect_value_changed(move |spin| {
             let value = spin.value() as u32;
             app.depth.set(value);
-            // A running engine picks up the new depth immediately.
-            if let Some(session) = app.engine.borrow_mut().as_mut() {
-                session.set_depth(value);
+            if let Some(engine) = app.engine.borrow_mut().as_mut() {
+                engine.set_depth(value);
             }
             app.save_engine_settings();
         });
     }
 
-    let start = gtk::Button::with_label("Start engine");
-    panel.append(&start);
+    // Options.
+    let options_row = gtk::Box::new(Orientation::Horizontal, 8);
+    let options_title = section_label("OPTIONS");
+    options_title.set_hexpand(true);
+    options_row.append(&options_title);
+    let load = gtk::Button::with_label("Load options");
+    options_row.append(&load);
+    screen.detail.append(&options_row);
+    let options_box = gtk::Box::new(Orientation::Vertical, 4);
+    screen.detail.append(&options_box);
+    let options_hint = gtk::Label::new(Some("Load the engine to read its advertised UCI options."));
+    options_hint.set_xalign(0.0);
+    options_hint.set_wrap(true);
+    options_hint.add_css_class("dim-label");
+    screen.detail.append(&options_hint);
 
+    let engine_status = gtk::Label::new(Some(if app.engine.borrow().is_some() {
+        "Engine running"
+    } else {
+        "No engine running"
+    }));
+    engine_status.set_xalign(0.0);
+    engine_status.set_hexpand(true);
+    engine_status.add_css_class("dim-label");
     {
         let app = app.clone();
-        let current = current.clone();
+        let status = engine_status.clone();
+        let command_entry = command_entry.clone();
         let options_box = options_box.clone();
-        let entry_for_detect = entry.clone();
-        let start_button = start.clone();
-        detect.connect_clicked(move |_| {
-            let text = entry_for_detect.text().to_string();
+        load.connect_clicked(move |_| {
+            let text = command_entry.text().to_string();
+            if text.trim().is_empty() {
+                status.set_text("configure an engine command first");
+                return;
+            }
             let mut parts = text.split_whitespace();
             let Some(binary) = parts.next() else {
-                app.status.set_text("enter an engine command");
                 return;
             };
             let args: Vec<&str> = parts.collect();
             match EngineSession::launch(binary, &args, Protocol::Uci) {
                 Ok(mut session) => {
-                    // Read the options the engine reports, then stop the probe.
                     let available = session.read_options();
                     build_option_rows(&app, &options_box, &available);
                     let _ = session.shutdown();
-
-                    *app.engine_command.borrow_mut() = text.clone();
                     app.save_engine_settings();
-                    current.set_text(&format!("Loaded: {text}"));
-                    app.status.set_text(&format!(
-                        "engine loaded — {} option(s), set what you need then Start",
-                        available.options().len()
-                    ));
-                    start_button.set_sensitive(true);
+                    status.set_text(&format!("loaded {} option(s)", available.options().len()));
                 }
-                Err(error) => app.status.set_text(&format!("engine: {error}")),
+                Err(error) => status.set_text(&format!("engine: {error}")),
             }
         });
     }
+
+    // Engine lifecycle for analysis.
+    let actions = gtk::Box::new(Orientation::Horizontal, 6);
+    let start = gtk::Button::with_label("Start engine");
+    start.add_css_class("primary");
+    start.set_sensitive(app.engine.borrow().is_none());
+    let stop = gtk::Button::with_label("Stop engine");
+    stop.set_sensitive(app.engine.borrow().is_some());
+    actions.append(&start);
+    actions.append(&stop);
+    actions.append(&engine_status);
+    screen.detail.append(&actions);
 
     {
         let app = app.clone();
-        let current = current.clone();
-        let entry_for_start = entry.clone();
-        start.connect_clicked(move |_| {
-            // Starting takes the command straight from the entry, so there is
-            // no separate save step.
-            let text = entry_for_start.text().to_string();
-            if text.trim().is_empty() {
-                app.status.set_text("enter an engine command");
-                return;
+        let status = engine_status.clone();
+        let start_button = start.clone();
+        let stop_button = stop.clone();
+        start.connect_clicked(move |_| match app.start_engine() {
+            Ok(()) => {
+                status.set_text("Engine running");
+                start_button.set_sensitive(false);
+                stop_button.set_sensitive(true);
             }
-            *app.engine_command.borrow_mut() = text.clone();
-            app.save_engine_settings();
-
-            let mut parts = text.split_whitespace();
-            let Some(binary) = parts.next() else {
-                return;
-            };
-            let args: Vec<&str> = parts.collect();
-            match EngineSession::launch(binary, &args, Protocol::Uci) {
-                Ok(mut session) => {
-                    session.set_depth(app.depth.get());
-                    session.set_options(app.engine_options.borrow().clone());
-                    let available = session.read_options();
-                    let applied = session.apply_options(&available);
-                    *app.engine.borrow_mut() = Some(session);
-                    current.set_text(&format!("Running: {binary}"));
-                    match applied {
-                        Ok(()) => app.status.set_text("engine started"),
-                        Err(error) => app.status.set_text(&format!("engine: {error}")),
-                    }
-                }
-                Err(error) => app.status.set_text(&format!("engine: {error}")),
+            Err(error) => {
+                status.set_text(&format!("engine: {error}"));
+                start_button.set_sensitive(app.engine.borrow().is_none());
+                stop_button.set_sensitive(app.engine.borrow().is_some());
             }
         });
     }
-
-    let stop = gtk::Button::with_label("Stop engine");
-    panel.append(&stop);
     {
-        let engine = app.engine.clone();
-        let status = app.status.clone();
-        let current = current.clone();
+        let app = app.clone();
+        let status = engine_status.clone();
+        let start_button = start.clone();
+        let stop_button = stop.clone();
         stop.connect_clicked(move |_| {
-            if let Some(engine) = engine.borrow_mut().take() {
-                let _ = engine.shutdown();
-                current.set_text("No engine running");
-                status.set_text("engine stopped");
-            }
+            app.stop_engine();
+            status.set_text("No engine running");
+            start_button.set_sensitive(true);
+            stop_button.set_sensitive(false);
         });
     }
-
-    let note = gtk::Label::new(Some(
-        "Engines run as separate processes and speak UCI over stdin and stdout. \
-         The command, depth and option values are remembered for next time.",
-    ));
-    note.set_xalign(0.0);
-    note.set_wrap(true);
-    note.add_css_class("dim-label");
-    panel.append(&note);
-
-    panel
 }
 
-/// The move strip: navigation and the move list, always in the same place.
+/// The move strip: navigation and the move list, always in the same place./// The move strip: navigation and the move list, always in the same place.
 fn build_move_strip(app: &Rc<App>) -> gtk::Box {
     let strip = gtk::Box::new(Orientation::Vertical, 6);
     strip.add_css_class("move-strip");

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use rusty_castle::adapters::engine_settings::{EngineSettings, EngineSettingsStore};
+use rusty_castle::adapters::engine_settings::{EnginePreset, EngineSettings, EngineSettingsStore};
 use rusty_castle::adapters::preferences::Preferences;
 use rusty_castle::application::engine_options::OptionValues;
 
@@ -130,5 +130,73 @@ fn the_last_used_time_control_is_remembered() {
         Some("incremental:180:2")
     );
     assert_eq!(reopened.settings(), settings());
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn engine_presets_round_trip_with_a_default() {
+    let path = temp_path("presets");
+    let mut options = OptionValues::default();
+    options.set("Threads", "4");
+    let presets = vec![
+        EnginePreset {
+            name: "Fast".to_owned(),
+            settings: EngineSettings {
+                command: "stockfish".to_owned(),
+                depth: 8,
+                options,
+            },
+        },
+        EnginePreset {
+            name: "Deep".to_owned(),
+            settings: EngineSettings {
+                command: "lc0 --weights weights.pb.gz".to_owned(),
+                depth: 20,
+                options: OptionValues::default(),
+            },
+        },
+    ];
+    {
+        let mut store = EngineSettingsStore::open(&path).expect("open");
+        store.save_presets(&presets, 1).expect("save presets");
+        // Saving the active engine settings must not erase the presets.
+        store.save(&presets[0].settings).expect("save settings");
+    }
+
+    let reopened = EngineSettingsStore::open(&path).expect("reopen");
+    assert_eq!(reopened.presets(), presets);
+    assert_eq!(reopened.default_preset(), Some(1));
+
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn saving_presets_replaces_stale_ones() {
+    let path = temp_path("preset-replace");
+    let mut store = EngineSettingsStore::open(&path).expect("open");
+    store
+        .save_presets(
+            &[EnginePreset {
+                name: "One".to_owned(),
+                settings: EngineSettings::default(),
+            }],
+            0,
+        )
+        .expect("save");
+    store
+        .save_presets(
+            &[EnginePreset {
+                name: "Two".to_owned(),
+                settings: EngineSettings::default(),
+            }],
+            5,
+        )
+        .expect("replace");
+
+    let reopened = EngineSettingsStore::open(&path).expect("reopen");
+    let presets = reopened.presets();
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0].name, "Two");
+    assert_eq!(reopened.default_preset(), Some(0));
     let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
