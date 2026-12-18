@@ -186,3 +186,32 @@ fn en05_standings_are_available_after_a_run() {
     let total: f64 = standings.iter().map(|standing| standing.points).sum();
     assert_eq!(total, 1.0, "one game awards one point in total");
 }
+
+#[test]
+fn en05_opening_moves_are_part_of_the_recorded_history() {
+    use rs_board::application::reviewer::line_from_san;
+    use rs_board::application::tournament_runner::{InteractiveGame, Player};
+
+    let white = sequence_engine(&["g1f3", "f1c4"]);
+    let black = sequence_engine(&["b8c6", "g8f6"]);
+    let mut game_settings = settings(&white, &black);
+    game_settings.opening = vec!["e2e4".to_owned(), "e7e5".to_owned()];
+    game_settings.max_moves = 4;
+    let mut game = InteractiveGame::new(
+        game_settings,
+        Player::Engine(white.clone()),
+        Player::Engine(black.clone()),
+    )
+    .expect("game");
+
+    // The opening is part of the game, not hidden context.
+    assert_eq!(game.history(), ["e4", "e5"]);
+    game.play_engine_move().expect("white move");
+    game.play_engine_move().expect("black move");
+    assert_eq!(game.history(), ["e4", "e5", "Nf3", "Nc6"]);
+
+    // The recorded game replays in full from the standard starting position.
+    let line = line_from_san(None, game.history()).expect("replay");
+    assert_eq!(line.moves.len(), 4);
+    game.shutdown();
+}

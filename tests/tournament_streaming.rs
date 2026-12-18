@@ -88,7 +88,9 @@ fn en05_history_grows_during_play() {
     };
     let mut run = TournamentRun::new(tournament(), settings(&engine));
     run.start_next().expect("start");
-    assert!(run.history().is_empty());
+    // The tournament may open the game with a few moves; those are part of the
+    // history now, so it need not start empty.
+    let start = run.history().len();
 
     let mut lengths = Vec::new();
     for _ in 0..20 {
@@ -103,6 +105,7 @@ fn en05_history_grows_during_play() {
     for pair in lengths.windows(2) {
         assert!(pair[1] >= pair[0], "history must not shrink: {lengths:?}");
     }
+    assert!(lengths.last().copied().unwrap_or(0) > start);
 }
 
 #[test]

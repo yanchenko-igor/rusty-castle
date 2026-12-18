@@ -762,6 +762,9 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
             }
             drop(session);
             if !replayed {
+                // Do not leave a half-played game behind: reviewing it would
+                // grade a prefix of the real game.
+                app.session.borrow_mut().new_game();
                 app.history_index.set(None);
                 app.review.borrow_mut().reset();
                 app.review_output.set_text("");
@@ -1863,6 +1866,21 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
                                 ));
                                 run_button.set_sensitive(true);
                             }
+                            // Only a game that just finished is new history. A
+                            // pause for a human move or an engine failure must
+                            // not re-record the previous result.
+                            if let Some(game) = current.completed_games().last() {
+                                let entry = current.history_entry(game);
+                                let mut history = history.borrow_mut();
+                                if history.entries().last() != Some(&entry) {
+                                    let _ = history.record(entry);
+                                    let _ = history_store.borrow_mut().save(&history);
+                                }
+                                if let Some(index) = history.len().checked_sub(1) {
+                                    history_index.set(Some(index));
+                                }
+                                rebuild_games_list(&games_list, &history);
+                            }
                         }
                         Ok(crate::application::tournament_run::Outcome::AwaitingHuman) => {
                             status.set_text("your move");
@@ -1885,17 +1903,6 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
                     // Show the standings and every finished game, so the
                     // results are visible after the tournament ends.
                     results.set_text(&format_results(&current));
-                    // Record the finished game in the shared history.
-                    if let Some(game) = current.completed_games().last() {
-                        let entry = current.history_entry(game);
-                        let mut history = history.borrow_mut();
-                        let _ = history.record(entry);
-                        let _ = history_store.borrow_mut().save(&history);
-                        if let Some(index) = history.len().checked_sub(1) {
-                            history_index.set(Some(index));
-                        }
-                        rebuild_games_list(&games_list, &history);
-                    }
                     *run.borrow_mut() = Some(current);
                     return gtk::glib::ControlFlow::Break;
                 }

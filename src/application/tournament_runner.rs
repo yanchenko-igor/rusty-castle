@@ -108,18 +108,23 @@ impl InteractiveGame {
         black_player: Player,
     ) -> Result<Self, Error> {
         let mut position = Position::default();
+        // The opening is part of the game. Record it in the same notation as
+        // the moves that follow, so the saved game replays from move one.
+        let mut history = Vec::with_capacity(settings.opening.len());
         for mv in &settings.opening {
+            let san = position.san_for(mv).unwrap_or_else(|| mv.clone());
             position = position.play_uci(mv)?;
+            history.push(san);
         }
         Ok(Self {
             settings,
             white: None,
             black: None,
             position,
-            moves: 0,
+            moves: history.len() as u32,
             white_player,
             black_player,
-            history: Vec::new(),
+            history,
         })
     }
 
