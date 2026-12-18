@@ -249,6 +249,8 @@ struct App {
     depth: Rc<std::cell::Cell<u32>>,
     /// Engine option values, set on the Engines page.
     engine_options: Rc<RefCell<crate::application::engine_options::OptionValues>>,
+    /// Where the engine configuration above is persisted.
+    engine_settings: Rc<RefCell<crate::adapters::engine_settings::EngineSettingsStore>>,
     /// The tournament Run button, re-enabled when a game ends.
     run_button: gtk::Button,
     /// Standings and finished games, shown after each game.
@@ -296,6 +298,16 @@ impl App {
         rebuild_move_list(&self.moves, &history, inspected, &review);
         self.updating.set(false);
         self.board.queue_draw();
+    }
+
+    /// Writes the engine configuration to the preferences file.
+    fn save_engine_settings(&self) {
+        let settings = crate::adapters::engine_settings::EngineSettings {
+            command: self.engine_command.borrow().clone(),
+            depth: self.depth.get(),
+            options: self.engine_options.borrow().clone(),
+        };
+        let _ = self.engine_settings.borrow_mut().save(&settings);
     }
 
     /// Plays a move from the entry box or a board click.
@@ -562,6 +574,17 @@ fn build_ui(app: &Application) {
 
     let clock_display = ClockView::new();
 
+    let engine_settings_path = crate::adapters::preferences::default_path();
+    let engine_store =
+        match crate::adapters::engine_settings::EngineSettingsStore::open(&engine_settings_path) {
+            Ok(store) => store,
+            Err(_) => crate::adapters::engine_settings::EngineSettingsStore::new(
+                engine_settings_path,
+                crate::adapters::preferences::Preferences::default(),
+            ),
+        };
+    let engine_settings = engine_store.settings();
+
     let app_state = Rc::new(App {
         session,
         engine,
@@ -573,11 +596,10 @@ fn build_ui(app: &Application) {
         updating: Rc::new(std::cell::Cell::new(false)),
         selected: Rc::new(RefCell::new(None)),
         edit,
-        engine_command: Rc::new(RefCell::new(String::new())),
-        depth: Rc::new(std::cell::Cell::new(4)),
-        engine_options: Rc::new(RefCell::new(
-            crate::application::engine_options::OptionValues::default(),
-        )),
+        engine_command: Rc::new(RefCell::new(engine_settings.command.clone())),
+        depth: Rc::new(std::cell::Cell::new(engine_settings.depth)),
+        engine_options: Rc::new(RefCell::new(engine_settings.options.clone())),
+        engine_settings: Rc::new(RefCell::new(engine_store)),
         run_button: run_button.clone(),
         results: results.clone(),
         games_list: games_list.clone(),
@@ -1255,6 +1277,7 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     let entry = gtk::Entry::builder()
         .placeholder_text("Engine command")
         .build();
+    entry.set_text(&app.engine_command.borrow().clone());
     panel.append(&entry);
 
     // One button reads the command, launches the engine, and shows the
@@ -1282,15 +1305,15 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     panel.append(&options_box);
 
     {
-        let depth = app.depth.clone();
-        let engine = app.engine.clone();
+        let app = app.clone();
         depth_spin.connect_value_changed(move |spin| {
             let value = spin.value() as u32;
-            depth.set(value);
+            app.depth.set(value);
             // A running engine picks up the new depth immediately.
-            if let Some(session) = engine.borrow_mut().as_mut() {
+            if let Some(session) = app.engine.borrow_mut().as_mut() {
                 session.set_depth(value);
             }
+            app.save_engine_settings();
         });
     }
 
@@ -1298,18 +1321,16 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     panel.append(&start);
 
     {
-        let command = app.engine_command.clone();
-        let status = app.status.clone();
+        let app = app.clone();
         let current = current.clone();
         let options_box = options_box.clone();
-        let option_values = app.engine_options.clone();
         let entry_for_detect = entry.clone();
         let start_button = start.clone();
         detect.connect_clicked(move |_| {
             let text = entry_for_detect.text().to_string();
             let mut parts = text.split_whitespace();
             let Some(binary) = parts.next() else {
-                status.set_text("enter an engine command");
+                app.status.set_text("enter an engine command");
                 return;
             };
             let args: Vec<&str> = parts.collect();
@@ -1317,39 +1338,37 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
                 Ok(mut session) => {
                     // Read the options the engine reports, then stop the probe.
                     let available = session.read_options();
-                    build_option_rows(&options_box, &available, &option_values);
+                    build_option_rows(&app, &options_box, &available);
                     let _ = session.shutdown();
 
-                    *command.borrow_mut() = text.clone();
+                    *app.engine_command.borrow_mut() = text.clone();
+                    app.save_engine_settings();
                     current.set_text(&format!("Loaded: {text}"));
-                    status.set_text(&format!(
+                    app.status.set_text(&format!(
                         "engine loaded — {} option(s), set what you need then Start",
                         available.options().len()
                     ));
                     start_button.set_sensitive(true);
                 }
-                Err(error) => status.set_text(&format!("engine: {error}")),
+                Err(error) => app.status.set_text(&format!("engine: {error}")),
             }
         });
     }
 
     {
-        let engine = app.engine.clone();
-        let command = app.engine_command.clone();
-        let status = app.status.clone();
+        let app = app.clone();
         let current = current.clone();
-        let depth = app.depth.clone();
-        let option_values = app.engine_options.clone();
         let entry_for_start = entry.clone();
         start.connect_clicked(move |_| {
             // Starting takes the command straight from the entry, so there is
             // no separate save step.
             let text = entry_for_start.text().to_string();
             if text.trim().is_empty() {
-                status.set_text("enter an engine command");
+                app.status.set_text("enter an engine command");
                 return;
             }
-            *command.borrow_mut() = text.clone();
+            *app.engine_command.borrow_mut() = text.clone();
+            app.save_engine_settings();
 
             let mut parts = text.split_whitespace();
             let Some(binary) = parts.next() else {
@@ -1358,18 +1377,18 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
             let args: Vec<&str> = parts.collect();
             match EngineSession::launch(binary, &args, Protocol::Uci) {
                 Ok(mut session) => {
-                    session.set_depth(depth.get());
-                    session.set_options(option_values.borrow().clone());
+                    session.set_depth(app.depth.get());
+                    session.set_options(app.engine_options.borrow().clone());
                     let available = session.read_options();
                     let applied = session.apply_options(&available);
-                    *engine.borrow_mut() = Some(session);
+                    *app.engine.borrow_mut() = Some(session);
                     current.set_text(&format!("Running: {binary}"));
                     match applied {
-                        Ok(()) => status.set_text("engine started"),
-                        Err(error) => status.set_text(&format!("engine: {error}")),
+                        Ok(()) => app.status.set_text("engine started"),
+                        Err(error) => app.status.set_text(&format!("engine: {error}")),
                     }
                 }
-                Err(error) => status.set_text(&format!("engine: {error}")),
+                Err(error) => app.status.set_text(&format!("engine: {error}")),
             }
         });
     }
@@ -1390,7 +1409,8 @@ fn build_engines_panel(app: &Rc<App>) -> gtk::Box {
     }
 
     let note = gtk::Label::new(Some(
-        "Engines run as separate processes and speak UCI over stdin and stdout.",
+        "Engines run as separate processes and speak UCI over stdin and stdout. \
+         The command, depth and option values are remembered for next time.",
     ));
     note.set_xalign(0.0);
     note.set_wrap(true);
@@ -2177,9 +2197,9 @@ fn sync_run_state(session: &Shared, run: &crate::application::tournament_run::To
 /// Only options the engine reports are shown, so the page adapts to the engine
 /// instead of assuming a particular one.
 fn build_option_rows(
+    app: &Rc<App>,
     container: &gtk::Box,
     available: &crate::application::engine_options::OptionSet,
-    values: &Rc<RefCell<crate::application::engine_options::OptionValues>>,
 ) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
@@ -2200,32 +2220,51 @@ fn build_option_rows(
         use crate::application::engine_options::OptionKind;
         match &option.kind {
             OptionKind::Spin { default, min, max } => {
+                // A saved value wins over the engine default; a value from a
+                // different engine is clamped into this engine's range.
+                let value = app
+                    .engine_options
+                    .borrow()
+                    .get(name)
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .unwrap_or(*default)
+                    .clamp(*min, *max);
                 let spin = gtk::SpinButton::with_range(*min as f64, *max as f64, 1.0);
-                spin.set_value(*default as f64);
+                spin.set_value(value as f64);
                 // Record the starting value: a control the user never touches
                 // still has a value, and it must reach the engine.
-                values.borrow_mut().set(name, &default.to_string());
-                let values = values.clone();
+                app.engine_options
+                    .borrow_mut()
+                    .set(name, &value.to_string());
+                let app = app.clone();
                 let name = name.to_string();
                 spin.connect_value_changed(move |spin| {
-                    values
+                    app.engine_options
                         .borrow_mut()
                         .set(&name, &(spin.value() as i64).to_string());
+                    app.save_engine_settings();
                 });
                 row.append(&spin);
             }
             OptionKind::Check { default } => {
+                let active = app
+                    .engine_options
+                    .borrow()
+                    .get(name)
+                    .map(|value| value == "true")
+                    .unwrap_or(*default);
                 let switch = gtk::Switch::new();
-                switch.set_active(*default);
-                values
+                switch.set_active(active);
+                app.engine_options
                     .borrow_mut()
-                    .set(name, if *default { "true" } else { "false" });
-                let values = values.clone();
+                    .set(name, if active { "true" } else { "false" });
+                let app = app.clone();
                 let name = name.to_string();
                 switch.connect_state_set(move |_, active| {
-                    values
+                    app.engine_options
                         .borrow_mut()
                         .set(&name, if active { "true" } else { "false" });
+                    app.save_engine_settings();
                     gtk::glib::Propagation::Proceed
                 });
                 row.append(&switch);
@@ -2233,10 +2272,14 @@ fn build_option_rows(
             OptionKind::String => {
                 let entry = gtk::Entry::new();
                 entry.set_placeholder_text(Some(description));
-                let values = values.clone();
+                if let Some(value) = app.engine_options.borrow().get(name) {
+                    entry.set_text(value);
+                }
+                let app = app.clone();
                 let name = name.to_string();
                 entry.connect_changed(move |entry| {
-                    values.borrow_mut().set(&name, &entry.text());
+                    app.engine_options.borrow_mut().set(&name, &entry.text());
+                    app.save_engine_settings();
                 });
                 row.append(&entry);
             }

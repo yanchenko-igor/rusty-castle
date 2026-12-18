@@ -126,6 +126,13 @@ impl OptionValues {
         self.values.is_empty()
     }
 
+    /// The chosen values, in option-name order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.values
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
     /// Builds the `setoption` commands for the options the engine reported.
     ///
     /// Values for options the engine does not advertise are skipped, so a

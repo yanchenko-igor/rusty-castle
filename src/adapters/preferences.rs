@@ -1,7 +1,8 @@
 //! Persistent preferences, separate from volatile selections.
 //!
-//! Only durable user choices live here. Engine paths, current game, and
-//! variant selections are volatile and must not be persisted.
+//! Only durable user choices live here: window state and the engine
+//! configuration. The current game, variant selection, and the running engine
+//! process stay volatile.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,13 @@ impl Preferences {
 
     pub fn remove(&mut self, key: &str) {
         self.values.remove(key);
+    }
+
+    /// The stored keys and values, in key order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.values
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
     }
 
     /// Serializes as `key=value` lines. Keys and values are escaped so the

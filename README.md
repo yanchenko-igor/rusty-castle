@@ -44,7 +44,7 @@ Run `cargo run` to launch the application. Run `cargo test` for the suite and
 - Move annotations: comments and numeric annotation glyphs
 - Training mode: guess the move with navigation disabled
 - Clocks: incremental and per-move, stopping on game end
-- Window preferences persisted across sessions
+- Engine command, depth, and UCI option values persisted across sessions
 - Game history, moves, and reviews stored in a local SQLite database; PGN import/export preserved
 - Board coordinates and single-instance application
 - Cburnett vector pieces for both colours, including detail lines and eyes

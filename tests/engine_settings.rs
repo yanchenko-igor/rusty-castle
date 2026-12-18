@@ -1,0 +1,116 @@
+//! Persistent engine configuration.
+
+use std::path::PathBuf;
+
+use rs_board::adapters::engine_settings::{EngineSettings, EngineSettingsStore};
+use rs_board::adapters::preferences::Preferences;
+use rs_board::application::engine_options::OptionValues;
+
+fn temp_path(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "rs-board-engine-settings-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.join("preferences.conf")
+}
+
+fn settings() -> EngineSettings {
+    let mut options = OptionValues::default();
+    options.set("Threads", "4");
+    options.set("Skill Level", "20");
+    options.set("SyzygyPath", "/tmp/tb=main");
+    EngineSettings {
+        command: "/usr/bin/stockfish".to_owned(),
+        depth: 12,
+        options,
+    }
+}
+
+#[test]
+fn engine_settings_round_trip_through_the_preferences_file() {
+    let path = temp_path("roundtrip");
+    let mut store = EngineSettingsStore::open(&path).expect("open");
+    store.save(&settings()).expect("save");
+
+    let reloaded = EngineSettingsStore::open(&path).expect("reopen").settings();
+    assert_eq!(reloaded, settings());
+
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn missing_preferences_give_engine_defaults() {
+    let path = temp_path("missing");
+    let store = EngineSettingsStore::open(&path).expect("open");
+    let settings = store.settings();
+    assert_eq!(settings.command, "");
+    assert_eq!(settings.depth, 4);
+    assert!(settings.options.is_empty());
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn an_invalid_depth_falls_back_or_clamps() {
+    let path = temp_path("depth");
+    let mut preferences = Preferences::default();
+    preferences.set("engine.depth", "99");
+    preferences.save(&path).expect("save");
+
+    let store = EngineSettingsStore::open(&path).expect("open");
+    assert_eq!(store.settings().depth, 40);
+
+    preferences.set("engine.depth", "not a number");
+    preferences.save(&path).expect("save");
+    assert_eq!(
+        EngineSettingsStore::open(&path)
+            .expect("reopen")
+            .settings()
+            .depth,
+        4
+    );
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn saving_engine_settings_keeps_other_preferences() {
+    let path = temp_path("others");
+    let mut preferences = Preferences::default();
+    preferences.set("window.width", "1200");
+    preferences.save(&path).expect("save");
+
+    let mut store = EngineSettingsStore::open(&path).expect("open");
+    store.save(&settings()).expect("save");
+
+    let preferences = Preferences::load(&path).expect("reload");
+    assert_eq!(preferences.get("window.width"), Some("1200"));
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
+
+#[test]
+fn saving_again_replaces_stale_option_values() {
+    let path = temp_path("stale");
+    let mut store = EngineSettingsStore::open(&path).expect("open");
+    store.save(&settings()).expect("save");
+
+    let mut options = OptionValues::default();
+    options.set("Hash", "128");
+    store
+        .save(&EngineSettings {
+            command: "/usr/bin/stockfish".to_owned(),
+            depth: 8,
+            options,
+        })
+        .expect("save again");
+
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(text.contains("engine.option.Hash=128"), "{text}");
+    assert!(!text.contains("engine.option.Threads"), "{text}");
+    assert!(!text.contains("engine.option.Skill Level"), "{text}");
+
+    let settings = EngineSettingsStore::open(&path).expect("reopen").settings();
+    assert_eq!(settings.depth, 8);
+    assert_eq!(settings.options.get("Hash"), Some("128"));
+    assert_eq!(settings.options.get("Threads"), None);
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+}
