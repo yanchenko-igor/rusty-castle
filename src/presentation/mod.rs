@@ -1001,7 +1001,7 @@ impl App {
             self.history_index.set(Some(index));
         }
         let _ = self.history_store.borrow_mut().save(&history);
-        rebuild_games_list(&self.games_list, &history);
+        rebuild_games_list(&self.games_list, &history, &self.updating);
     }
 
     /// Asks the configured engine for a reply to the current position.
@@ -1091,7 +1091,7 @@ impl App {
                                     if history.entries().last() != Some(&entry) {
                                         let _ = history.record(entry);
                                         let _ = history_store.borrow_mut().save(&history);
-                                        rebuild_games_list(&games_list, &history);
+                                        rebuild_games_list(&games_list, &history, &updating);
                                     }
                                     if let Some(index) = history.len().checked_sub(1) {
                                         history_index.set(Some(index));
@@ -1547,7 +1547,7 @@ fn build_ui(app: &Application) {
     }
     {
         let history = app_state.history.borrow();
-        rebuild_games_list(&app_state.games_list, &history);
+        rebuild_games_list(&app_state.games_list, &history, &app_state.updating);
     }
     if let Some(error) = history_error {
         app_state
@@ -1977,6 +1977,10 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
         let updating = app.updating.clone();
         games_list.connect_row_selected(move |_, row| {
             if updating.get() {
+                return;
+            }
+            // Never let reviewing history clobber a live online game.
+            if online::has_active_game(&app) {
                 return;
             }
             let Some(row) = row else { return };
@@ -3525,7 +3529,7 @@ fn advance_run(run: &RunSlot, view: RunView<'_>) {
                                 if let Some(index) = history.len().checked_sub(1) {
                                     history_index.set(Some(index));
                                 }
-                                rebuild_games_list(&games_list, &history);
+                                rebuild_games_list(&games_list, &history, &updating);
                             }
                         }
                         Ok(crate::application::tournament_run::Outcome::AwaitingHuman) => {
@@ -3773,7 +3777,15 @@ fn save_review(
 /// Rebuilds the list of finished tournament games.
 ///
 /// Every completed game appears, so any of them can be chosen for review.
-fn rebuild_games_list(list: &ListBox, history: &crate::application::history::GameHistory) {
+fn rebuild_games_list(
+    list: &ListBox,
+    history: &crate::application::history::GameHistory,
+    updating: &std::cell::Cell<bool>,
+) {
+    // Adding the first row of an empty ListBox selects it, firing
+    // `row_selected` and replaying that game into the session. Silence the
+    // selection handler while the list is rebuilt.
+    let previous = updating.replace(true);
     while let Some(child) = list.first_child() {
         list.remove(&child);
     }
@@ -3783,6 +3795,8 @@ fn rebuild_games_list(list: &ListBox, history: &crate::application::history::Gam
         row.set_xalign(0.0);
         list.append(&row);
     }
+    list.unselect_all();
+    updating.set(previous);
 }
 
 #[cfg(test)]

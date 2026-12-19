@@ -1649,7 +1649,7 @@ fn record_online_game(app: &App, active: &ActiveGame) {
         app.history_index.set(Some(index));
     }
     let _ = app.history_store.borrow_mut().save(&history);
-    super::rebuild_games_list(&app.games_list, &history);
+    super::rebuild_games_list(&app.games_list, &history, &app.updating);
 }
 
 fn finish_host(app: &Rc<App>, reason: &str) {
