@@ -153,3 +153,48 @@ fn gm03_a_history_game_without_clock_data_is_marked_unknown() {
     assert!(session.is_reviewing_history());
     assert!(session.review_clock().is_none());
 }
+
+#[test]
+fn gm03_a_timeout_ends_the_game_and_sets_the_result() {
+    let mut session = Session::default();
+    session.start_clock(incremental(1, 0));
+    session.clock_mut().expect("clock").start();
+    session.play_coordinate_move("e2e4").expect("e4");
+    assert_eq!(
+        session.clock().expect("clock").turn(),
+        Side::Black,
+        "after e4 it is Black's clock"
+    );
+
+    let expired = session
+        .clock_mut()
+        .expect("clock")
+        .tick(Duration::from_secs(1));
+    assert!(expired.is_err(), "Black should run out of time");
+    session.timeout(Side::Black);
+
+    assert!(session.is_game_over());
+    assert_eq!(session.outcome().as_deref(), Some("1-0"));
+    assert!(
+        session.play_coordinate_move("e7e5").is_err(),
+        "no move is accepted after the timeout"
+    );
+    let entry = session.to_history_entry("Local game").expect("recordable");
+    assert_eq!(entry.result, "1-0");
+}
+
+#[test]
+fn gm03_white_timeout_gives_black_the_win() {
+    let mut session = Session::default();
+    session.start_clock(incremental(1, 0));
+    session.clock_mut().expect("clock").start();
+    let expired = session
+        .clock_mut()
+        .expect("clock")
+        .tick(Duration::from_secs(1));
+    assert!(expired.is_err());
+    session.timeout(Side::White);
+
+    assert_eq!(session.outcome().as_deref(), Some("0-1"));
+    assert!(session.is_game_over());
+}

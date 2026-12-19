@@ -1013,6 +1013,11 @@ impl App {
         let time_control = self.time_control.clone();
         let games_list = self.games_list.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+            // A timeout stops and drops the engine; stop polling as well so a
+            // late bestmove cannot be applied to a finished game.
+            if engine.borrow().is_none() || session.borrow().is_game_over() {
+                return gtk::glib::ControlFlow::Break;
+            }
             let result = {
                 let slot = engine.borrow();
                 slot.as_ref().and_then(|engine| engine.poll_move())
@@ -1308,15 +1313,30 @@ fn build_ui(app: &Application) {
                 app.status.set_text(&format!("game over: {outcome}"));
                 return gtk::glib::ControlFlow::Continue;
             }
+            let side = session.clock().expect("clock present").turn();
             let result = session
                 .clock_mut()
                 .expect("clock present")
                 .tick(std::time::Duration::from_secs(1));
+            if result.is_err() {
+                session.timeout(side);
+            }
+            let outcome = session.outcome();
             app.clock_display
                 .update(&session, app.flipped.get(), app.time_control.get());
             drop(session);
-            if let Err(error) = result {
-                app.status.set_text(&format!("{error}"));
+            if result.is_err() {
+                // The engine must not get to move after its clock expired.
+                app.stop_engine();
+                let side_name = match side {
+                    crate::application::clock::Side::White => "White",
+                    crate::application::clock::Side::Black => "Black",
+                };
+                let outcome = outcome.unwrap_or_else(|| "*".to_owned());
+                app.status.set_text(&format!(
+                    "game over: {outcome} — {side_name} ran out of time"
+                ));
+                app.record_if_finished();
             }
             gtk::glib::ControlFlow::Continue
         });

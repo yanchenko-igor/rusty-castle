@@ -49,12 +49,12 @@ fn gm02_unfinished_game_has_no_history_entry() {
 fn gm02_history_entry_keeps_a_nonstandard_start() {
     let mut session = Session::default();
     session
-        .import_fen("7k/8/8/8/8/8/8/K7 w - - 0 1")
+        .import_fen("7k/8/8/8/8/8/8/K5R1 w - - 0 1")
         .expect("fen");
     session.play_coordinate_move("a1b2").expect("move");
     let entry = session.to_history_entry("Local game").expect("entry");
     assert_eq!(
         entry.start_fen.as_deref(),
-        Some("7k/8/8/8/8/8/8/K7 w - - 0 1")
+        Some("7k/8/8/8/8/8/8/K5R1 w - - 0 1")
     );
 }

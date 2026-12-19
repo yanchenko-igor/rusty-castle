@@ -40,6 +40,8 @@ pub struct Session {
     recorded_clock: Option<crate::application::clock::RecordedClock>,
     /// Whether the session currently holds a game loaded from history.
     reviewing_history: bool,
+    /// The side that ran out of time, when the game ended on the clock.
+    timed_out: Option<crate::application::clock::Side>,
     /// Set when playing a non-standard variant.
     variant: Option<crate::domain::variants::VariantPositionState>,
 }
@@ -67,6 +69,9 @@ impl Session {
     }
 
     pub fn play_coordinate_move(&mut self, text: &str) -> Result<(), Error> {
+        if self.is_game_over() {
+            return Err(Error::InvalidInput("the game is over".into()));
+        }
         let next = self.accepted.play_uci(text)?;
         let san = self
             .accepted
@@ -77,6 +82,9 @@ impl Session {
     }
 
     pub fn play_san_move(&mut self, text: &str) -> Result<(), Error> {
+        if self.is_game_over() {
+            return Err(Error::InvalidInput("the game is over".into()));
+        }
         // Keep the move in both notations: the player reads SAN, while the
         // engine, the board badges and the review all speak UCI.
         let uci = self
@@ -197,6 +205,7 @@ impl Session {
         self.clock_history.clear();
         self.recorded_clock = None;
         self.reviewing_history = false;
+        self.timed_out = None;
         self.variant = None;
     }
 
@@ -241,6 +250,7 @@ impl Session {
         self.clock_history.clear();
         self.recorded_clock = None;
         self.reviewing_history = false;
+        self.timed_out = None;
         self.variant = None;
     }
 
@@ -287,6 +297,9 @@ impl Session {
 
     /// Plays a move in the active variant, including drops.
     pub fn play_variant_move(&mut self, text: &str) -> Result<(), Error> {
+        if self.is_variant_game_over() {
+            return Err(Error::InvalidInput("the game is over".into()));
+        }
         let Some(variant) = self.variant.as_ref() else {
             return Err(Error::InvalidInput("no variant game is active".into()));
         };
@@ -298,6 +311,9 @@ impl Session {
 
     /// Whether the active game has ended, variant-aware.
     pub fn is_variant_game_over(&self) -> bool {
+        if self.timed_out.is_some() {
+            return true;
+        }
         match &self.variant {
             Some(variant) => variant.is_game_over(),
             None => self.is_game_over(),
@@ -333,6 +349,7 @@ impl Session {
         self.clock_history.clear();
         self.recorded_clock = None;
         self.reviewing_history = false;
+        self.timed_out = None;
         // A variant game restarts in its own variant, not the standard start.
         if let Some(variant) = &self.variant {
             self.variant = Some(crate::domain::variants::VariantPositionState::start(
@@ -352,6 +369,7 @@ impl Session {
         self.clock_history.clear();
         self.recorded_clock = None;
         self.reviewing_history = false;
+        self.timed_out = None;
         Ok(())
     }
 
@@ -386,14 +404,34 @@ impl Session {
         self.accepted.white_to_move()
     }
 
-    /// Whether the live game has ended (checkmate, stalemate, or draw).
+    /// Whether the live game has ended, by rule or on the clock.
     pub fn is_game_over(&self) -> bool {
-        self.accepted.is_game_over()
+        self.timed_out.is_some() || self.accepted.is_game_over()
     }
 
-    /// The game result, when the live position is terminal.
+    /// The game result, when the game has ended.
     pub fn outcome(&self) -> Option<String> {
+        if let Some(side) = self.timed_out {
+            return Some(
+                match side {
+                    crate::application::clock::Side::White => "0-1",
+                    crate::application::clock::Side::Black => "1-0",
+                }
+                .to_owned(),
+            );
+        }
         self.accepted.outcome()
+    }
+
+    /// Ends the game because a side ran out of time.
+    pub fn timeout(&mut self, side: crate::application::clock::Side) {
+        if self.is_game_over() {
+            return;
+        }
+        self.timed_out = Some(side);
+        if let Some(clock) = self.clock.as_mut() {
+            clock.pause();
+        }
     }
 
     /// Starts a clock for the current game.
@@ -405,6 +443,7 @@ impl Session {
         self.clock_history.clear();
         self.recorded_clock = None;
         self.reviewing_history = false;
+        self.timed_out = None;
     }
 
     pub fn clock(&self) -> Option<&crate::application::clock::Clock> {
@@ -496,6 +535,7 @@ impl Session {
         self.clock_history.clear();
         self.recorded_clock = None;
         self.reviewing_history = false;
+        self.timed_out = None;
         Ok(())
     }
 
@@ -504,6 +544,9 @@ impl Session {
     /// The main line is preserved; the variation is a separate branch that can
     /// be reverted. Playing from the live end of the main line extends it.
     pub fn play_variation_move(&mut self, text: &str) -> Result<(), Error> {
+        if self.is_game_over() {
+            return Err(Error::InvalidInput("the game is over".into()));
+        }
         let base = self.inspected.unwrap_or(self.history.len());
         if base == self.history.len() {
             // At the live end: this is a normal move.

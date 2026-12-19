@@ -26,14 +26,14 @@ fn gm02_restart_clears_moves_but_keeps_the_start() {
 fn gm02_restart_keeps_an_edited_start_position() {
     let mut session = Session::default();
     session
-        .import_fen("7k/8/8/8/8/8/8/K7 w - - 0 1")
+        .import_fen("7k/8/8/8/8/8/8/K5R1 w - - 0 1")
         .expect("fen");
     session.play_coordinate_move("a1b2").expect("move");
     session.restart();
     assert!(session.history().is_empty());
     assert_eq!(
         session.accepted_position().fen(),
-        "7k/8/8/8/8/8/8/K7 w - - 0 1"
+        "7k/8/8/8/8/8/8/K5R1 w - - 0 1"
     );
 }
 
@@ -62,7 +62,7 @@ fn gm02_restart_clears_variations() {
 fn gm02_new_game_returns_to_the_standard_start() {
     let mut session = Session::default();
     session
-        .import_fen("7k/8/8/8/8/8/8/K7 w - - 0 1")
+        .import_fen("7k/8/8/8/8/8/8/K5R1 w - - 0 1")
         .expect("fen");
     session.play_coordinate_move("a1b2").expect("move");
     session.new_game();
