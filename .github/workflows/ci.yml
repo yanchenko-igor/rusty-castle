@@ -38,6 +38,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          # The runner-owned workspace is mounted into the root container.
+          git config --global --add safe.directory "$PWD"
           git init -q .
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           if [ -n "${GITHUB_HEAD_REF:-}" ]; then
