@@ -84,6 +84,7 @@ fn describe_message(message: &OnlineMessage) -> String {
         OnlineMessage::MoveApplied { id, uci, .. } => format!("move_applied({id}, {uci})"),
         OnlineMessage::MoveRejected { id, .. } => format!("move_rejected({id})"),
         OnlineMessage::ClockSync { id, .. } => format!("clock_sync({id})"),
+        OnlineMessage::Chat { text, .. } => format!("chat({} chars)", text.len()),
         OnlineMessage::Resign { id } => format!("resign({id})"),
         OnlineMessage::GameOver { id, result, reason } => {
             format!("game_over({id}, {result}, {reason})")
@@ -161,6 +162,7 @@ struct ActiveGame {
     conn_id: u64,
     id: String,
     peer: Peer,
+    remote_address: Option<String>,
     is_host: bool,
     local_is_white: bool,
     white: String,
@@ -181,6 +183,8 @@ pub struct OnlineState {
     challenges: Vec<ChallengeEntry>,
     active: Option<ActiveGame>,
     selected_contact: Option<usize>,
+    selected_conversation: Option<String>,
+    chat_status: String,
     connections: HashMap<u64, Connection>,
     next_id: Arc<AtomicU64>,
     event_tx: mpsc::Sender<OnlineEvent>,
@@ -208,6 +212,8 @@ impl OnlineState {
             challenges: Vec::new(),
             active: None,
             selected_contact: None,
+            selected_conversation: None,
+            chat_status: String::new(),
             connections: HashMap::new(),
             next_id: Arc::new(AtomicU64::new(1)),
             event_tx,
@@ -596,7 +602,7 @@ fn set_contact_row_name(ui: &OnlineUi, index: usize, name: &str) {
     }
 }
 
-fn middle_address(address: &str) -> String {
+pub(super) fn middle_address(address: &str) -> String {
     if address.len() <= 28 {
         address.to_owned()
     } else {
@@ -1251,10 +1257,10 @@ fn schedule_online_refresh(app: &Rc<App>) {
 }
 
 pub(super) fn refresh_online_ui(app: &Rc<App>) {
-    let Some(ui) = app.online_ui.borrow().clone() else {
-        return;
-    };
-    refresh_online_ui_with(app, &ui);
+    if let Some(ui) = app.online_ui.borrow().clone() {
+        refresh_online_ui_with(app, &ui);
+    }
+    super::messages::refresh_messages_ui(app);
 }
 
 fn generate_identity(app: &Rc<App>, ui: &Rc<OnlineUi>) {
@@ -1479,7 +1485,7 @@ fn decline_challenge(app: &Rc<App>, conn_id: u64) {
 
 fn accept_challenge(app: &Rc<App>, conn_id: u64) {
     olog!("accept_challenge conn={conn_id} {}", active_summary(app));
-    let (challenge, peer, identity) = {
+    let (challenge, peer, identity, remote_address) = {
         let mut state = app.online.borrow_mut();
         if state.active.is_some() {
             olog!("accept rejected: active game exists");
@@ -1509,7 +1515,12 @@ fn accept_challenge(app: &Rc<App>, conn_id: u64) {
         };
         state.challenges.remove(index);
         state.dirty = true;
-        (challenge, connection.peer, identity)
+        (
+            challenge,
+            connection.peer,
+            identity,
+            connection.remote_address,
+        )
     };
 
     let variant = challenge.variant;
@@ -1557,6 +1568,7 @@ fn accept_challenge(app: &Rc<App>, conn_id: u64) {
             conn_id,
             id: challenge.id,
             peer,
+            remote_address,
             is_host: true,
             local_is_white: host_is_white,
             white,
@@ -1607,6 +1619,140 @@ fn setup_online_session(
     app.entry.set_text("");
     olog!("setup_online_session done {}", session_summary(app));
     Ok(())
+}
+
+/// Peer addresses listed on the Messages screen: every contact, then any
+/// stored conversation that no longer matches a contact.
+pub(super) fn chat_peer_addresses(app: &App) -> Vec<String> {
+    let state = app.online.borrow();
+    let Some(store) = state.store.as_ref() else {
+        return Vec::new();
+    };
+    let mut peers: Vec<String> = store
+        .contacts()
+        .iter()
+        .map(|contact| contact.address.clone())
+        .collect();
+    for address in store.conversation_addresses() {
+        if !peers.contains(&address) {
+            peers.push(address);
+        }
+    }
+    peers
+}
+
+/// Display name for a peer address: contact nickname, or a shortened address.
+pub(super) fn chat_peer_label(app: &App, address: &str) -> String {
+    let state = app.online.borrow();
+    state
+        .store
+        .as_ref()
+        .and_then(|store| store.contact_for_address(address))
+        .map(|contact| contact.nickname.clone())
+        .unwrap_or_else(|| middle_address(address))
+}
+
+/// The currently selected conversation address, falling back to the first peer.
+pub(super) fn selected_chat_address(app: &App) -> Option<String> {
+    let peers = chat_peer_addresses(app);
+    let state = app.online.borrow();
+    state
+        .selected_conversation
+        .clone()
+        .filter(|address| peers.contains(address))
+        .or_else(|| peers.first().cloned())
+}
+
+pub(super) fn select_chat_address(app: &App, address: Option<String>) {
+    let mut state = app.online.borrow_mut();
+    if state.selected_conversation != address {
+        state.selected_conversation = address;
+        state.chat_status.clear();
+    }
+}
+
+pub(super) fn chat_messages(
+    app: &App,
+    address: &str,
+) -> Vec<crate::adapters::online_store::ChatMessage> {
+    let state = app.online.borrow();
+    state
+        .store
+        .as_ref()
+        .map(|store| store.conversation(address).to_vec())
+        .unwrap_or_default()
+}
+
+pub(super) fn chat_status(app: &App) -> String {
+    app.online.borrow().chat_status.clone()
+}
+
+pub(super) fn is_online(app: &App) -> bool {
+    app.online.borrow().online
+}
+
+pub(super) fn chat_reachable(app: &App, address: &str) -> bool {
+    let state = app.online.borrow();
+    state.online
+        && state
+            .active
+            .as_ref()
+            .and_then(|active| active.remote_address.as_deref())
+            == Some(address)
+}
+
+pub(super) fn set_chat_status(app: &App, status: String) {
+    app.online.borrow_mut().chat_status = status;
+}
+
+pub(super) fn clear_chat_conversation(app: &App, address: &str) {
+    let mut state = app.online.borrow_mut();
+    if let Some(store) = state.store.as_mut() {
+        let _ = store.clear_conversation(address);
+    }
+    state.chat_status.clear();
+}
+
+/// Stores a chat line from `address` and refreshes the Messages screen.
+fn record_chat(app: &App, address: &str, from_me: bool, text: &str) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let mut state = app.online.borrow_mut();
+    if let Some(store) = state.store.as_mut() {
+        let _ = store.append_message(address, from_me, at, text);
+    }
+    state.chat_status.clear();
+}
+
+/// Sends a chat line to the peer at `address` if a connection is open.
+pub(super) fn send_chat(app: &Rc<App>, address: &str, text: &str) -> bool {
+    let active = app.online.borrow().active.clone();
+    let peer = active.as_ref().and_then(|active| {
+        if active.remote_address.as_deref() == Some(address) {
+            Some((active.peer.clone(), active.id.clone()))
+        } else {
+            None
+        }
+    });
+    let Some((peer, game_id)) = peer else {
+        app.online.borrow_mut().chat_status =
+            "Not connected to this contact — start a game to chat.".to_owned();
+        super::messages::refresh_messages_ui(app);
+        return false;
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    record_chat(app, address, true, text);
+    peer.send(OnlineMessage::Chat {
+        id: Some(game_id),
+        text: text.to_owned(),
+    });
+    super::messages::refresh_messages_ui(app);
+    true
 }
 
 pub(super) fn resign_online(app: &Rc<App>) {
@@ -1952,44 +2098,41 @@ fn decline_incoming(app: &Rc<App>, conn_id: u64, id: &str, reason: &str) {
 }
 
 fn start_guest(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
-    let (peer, id, variant, control, start_fen, white, black, host_is_white) = match message {
-        OnlineMessage::Start {
-            id,
-            variant,
-            time_control,
-            start_fen,
-            white,
-            black,
-            host_is_white,
-        } => {
-            let Some(variant) = OnlineVariant::from_key(&variant) else {
-                app.status.set_text("online game: unknown variant");
-                return;
-            };
-            let Some(control) = TimeControl::from_key(&time_control) else {
-                app.status.set_text("online game: invalid time control");
-                return;
-            };
-            let peer = app
-                .online
-                .borrow_mut()
-                .connections
-                .remove(&conn_id)
-                .map(|connection| connection.peer);
-            let Some(peer) = peer else { return };
-            (
-                peer,
+    let (peer, remote_address, id, variant, control, start_fen, white, black, host_is_white) =
+        match message {
+            OnlineMessage::Start {
                 id,
                 variant,
-                control,
+                time_control,
                 start_fen,
                 white,
                 black,
                 host_is_white,
-            )
-        }
-        _ => return,
-    };
+            } => {
+                let Some(variant) = OnlineVariant::from_key(&variant) else {
+                    app.status.set_text("online game: unknown variant");
+                    return;
+                };
+                let Some(control) = TimeControl::from_key(&time_control) else {
+                    app.status.set_text("online game: invalid time control");
+                    return;
+                };
+                let connection = app.online.borrow_mut().connections.remove(&conn_id);
+                let Some(connection) = connection else { return };
+                (
+                    connection.peer,
+                    connection.remote_address,
+                    id,
+                    variant,
+                    control,
+                    start_fen,
+                    white,
+                    black,
+                    host_is_white,
+                )
+            }
+            _ => return,
+        };
     let local_is_white = !host_is_white;
     if let Err(error) =
         setup_online_session(app, variant, control, start_fen.as_deref(), local_is_white)
@@ -2004,6 +2147,7 @@ fn start_guest(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
             conn_id,
             id: id.clone(),
             peer,
+            remote_address,
             is_host: false,
             local_is_white,
             white: white.clone(),
@@ -2086,6 +2230,11 @@ fn handle_message(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
                 if !active.is_host && id == active.id =>
             {
                 finish_guest(app, &result, &reason);
+            }
+            OnlineMessage::Chat { text, .. } => {
+                if let Some(address) = active.remote_address.clone() {
+                    handle_incoming_chat(app, &address, &text);
+                }
             }
             _ => {}
         }
@@ -2198,8 +2347,27 @@ fn handle_message(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
             refresh_online_ui(app);
         }
         OnlineMessage::Start { .. } => start_guest(app, conn_id, message),
+        OnlineMessage::Chat { text, .. } => {
+            if let Some(address) = connection.remote_address.clone() {
+                handle_incoming_chat(app, &address, &text);
+            }
+        }
         _ => {}
     }
+}
+
+fn handle_incoming_chat(app: &Rc<App>, address: &str, text: &str) {
+    let text = text.trim();
+    if text.is_empty() || text.len() > crate::application::online::MAX_CHAT_BYTES {
+        return;
+    }
+    olog!(
+        "incoming chat from={} len={}",
+        super::online::middle_address(address),
+        text.len()
+    );
+    record_chat(app, address, false, text);
+    super::messages::refresh_messages_ui(app);
 }
 
 fn handle_disconnect(app: &Rc<App>, conn_id: u64, reason: String) {
