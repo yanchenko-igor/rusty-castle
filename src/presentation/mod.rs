@@ -32,9 +32,13 @@ type EngineSlot = Rc<RefCell<Option<EngineSession>>>;
 type RunSlot = Rc<RefCell<Option<crate::application::tournament_run::TournamentRun>>>;
 
 pub fn run() -> gtk::glib::ExitCode {
+    let mut flags = gtk::gio::ApplicationFlags::empty();
+    if std::env::var_os("RUSTY_CASTLE_MULTI_INSTANCE").is_some() {
+        flags |= gtk::gio::ApplicationFlags::NON_UNIQUE;
+    }
     let app = Application::builder()
         .application_id(APP_ID)
-        .flags(gtk::gio::ApplicationFlags::empty())
+        .flags(flags)
         .build();
     app.connect_activate(build_ui);
     app.run()

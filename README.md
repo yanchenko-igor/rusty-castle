@@ -82,6 +82,20 @@ control, and side selected on the Play tab.
 Tailcat uses the public DERP relays by default; no Tailscale account or root
 access is required.
 
+For testing two local instances, give each a separate config/data directory and
+allow multiple GTK application instances:
+
+```sh
+XDG_CONFIG_HOME=/tmp/rc-a XDG_DATA_HOME=/tmp/rc-a-data \
+  RUSTY_CASTLE_MULTI_INSTANCE=1 RUSTY_CASTLE_ONLINE_LOCAL_PORT=41000 cargo run
+
+XDG_CONFIG_HOME=/tmp/rc-b XDG_DATA_HOME=/tmp/rc-b-data \
+  RUSTY_CASTLE_MULTI_INSTANCE=1 RUSTY_CASTLE_ONLINE_LOCAL_PORT=41001 cargo run
+```
+
+The local Tailcat listener otherwise uses an ephemeral loopback port, which is
+already unique per instance.
+
 ### Continuous integration
 
 GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and

@@ -369,6 +369,19 @@ fn spawn_child_peer(
     ))
 }
 
+fn bind_online_listener() -> Result<TcpListener, String> {
+    let requested = match std::env::var("RUSTY_CASTLE_ONLINE_LOCAL_PORT") {
+        Ok(value) => Some(
+            value
+                .parse::<u16>()
+                .map_err(|_| "RUSTY_CASTLE_ONLINE_LOCAL_PORT is not a port".to_owned())?,
+        ),
+        Err(_) => None,
+    };
+    let address = ("127.0.0.1", requested.unwrap_or(0));
+    TcpListener::bind(address).map_err(|error| format!("online listener {}: {error}", address.0))
+}
+
 fn start_online(app: &Rc<App>) {
     let (identity, server_key, stop) = {
         let mut online = app.online.borrow_mut();
@@ -408,12 +421,10 @@ fn start_online(app: &Rc<App>) {
         address: identity.address.clone(),
     };
     thread::spawn(move || {
-        let listener = match TcpListener::bind("127.0.0.1:0") {
+        let listener = match bind_online_listener() {
             Ok(listener) => listener,
             Err(error) => {
-                let _ = event_tx.send(OnlineEvent::ServerFailed(format!(
-                    "online listener: {error}"
-                )));
+                let _ = event_tx.send(OnlineEvent::ServerFailed(error));
                 return;
             }
         };
