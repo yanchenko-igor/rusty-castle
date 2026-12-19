@@ -164,7 +164,6 @@ pub struct OnlineUi {
     updating: Cell<bool>,
     identity_nickname: gtk::Entry,
     identity_address: gtk::Label,
-    identity_public: gtk::Label,
     identity_copy: gtk::Button,
     identity_generate: gtk::Button,
     online_switch: gtk::Switch,
@@ -178,6 +177,7 @@ pub struct OnlineUi {
     challenges_box: gtk::Box,
     contact_title: gtk::Label,
     contact_address_label: gtk::Label,
+    contact_copy: gtk::Button,
     challenge_button: gtk::Button,
     delete_contact: gtk::Button,
     settings_label: gtk::Label,
@@ -517,11 +517,17 @@ fn show_online_game_view(app: &Rc<App>) {
     }
 }
 
-fn short_address(address: &str) -> String {
-    if address.len() <= 24 {
+fn middle_address(address: &str) -> String {
+    if address.len() <= 28 {
         address.to_owned()
     } else {
-        format!("{}…{}", &address[..14], &address[address.len() - 6..])
+        format!("{}...{}", &address[..12], &address[address.len() - 8..])
+    }
+}
+
+fn copy_to_clipboard(text: &str) {
+    if let Some(display) = gtk::gdk::Display::default() {
+        display.clipboard().set_text(text);
     }
 }
 
@@ -566,24 +572,19 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
     let nickname = gtk::Entry::builder().placeholder_text("Nickname").build();
     nickname.add_css_class("preset-name");
     left.append(&nickname);
+    let address_row = gtk::Box::new(Orientation::Horizontal, 6);
     let address = gtk::Label::new(Some("No identity yet."));
     address.set_xalign(0.0);
-    address.set_wrap(true);
-    address.set_selectable(true);
+    address.set_hexpand(true);
     address.add_css_class("monospace");
-    left.append(&address);
-    let public = gtk::Label::new(None);
-    public.set_xalign(0.0);
-    public.set_wrap(true);
-    public.set_selectable(true);
-    public.add_css_class("dim-label");
-    public.add_css_class("monospace");
-    left.append(&public);
+    address_row.append(&address);
+    let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
+    copy.set_tooltip_text(Some("Copy full tailcat address"));
+    address_row.append(&copy);
+    left.append(&address_row);
     let identity_row = gtk::Box::new(Orientation::Horizontal, 6);
-    let copy = gtk::Button::with_label("Copy address");
     let generate = gtk::Button::with_label("Generate identity");
     generate.add_css_class("primary");
-    identity_row.append(&copy);
     identity_row.append(&generate);
     left.append(&identity_row);
 
@@ -651,12 +652,16 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
     contact_title.set_wrap(true);
     contact_title.add_css_class("title-2");
     right.append(&contact_title);
+    let contact_address_row = gtk::Box::new(Orientation::Horizontal, 6);
     let contact_address_label = gtk::Label::new(None);
     contact_address_label.set_xalign(0.0);
-    contact_address_label.set_wrap(true);
-    contact_address_label.set_selectable(true);
+    contact_address_label.set_hexpand(true);
     contact_address_label.add_css_class("monospace");
-    right.append(&contact_address_label);
+    contact_address_row.append(&contact_address_label);
+    let contact_copy = gtk::Button::from_icon_name("edit-copy-symbolic");
+    contact_copy.set_tooltip_text(Some("Copy full tailcat address"));
+    contact_address_row.append(&contact_copy);
+    right.append(&contact_address_row);
     let challenge_button = gtk::Button::with_label("Challenge");
     challenge_button.add_css_class("primary");
     right.append(&challenge_button);
@@ -689,7 +694,6 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
         updating: Cell::new(false),
         identity_nickname: nickname,
         identity_address: address,
-        identity_public: public,
         identity_copy: copy,
         identity_generate: generate,
         online_switch,
@@ -703,6 +707,7 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
         challenges_box,
         contact_title,
         contact_address_label,
+        contact_copy,
         challenge_button,
         delete_contact,
         settings_label,
@@ -724,8 +729,8 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
                 .as_ref()
                 .and_then(|store| store.identity())
                 .map(|identity| identity.address.clone());
-            if let (Some(address), Some(display)) = (address, gtk::gdk::Display::default()) {
-                display.clipboard().set_text(&address);
+            if let Some(address) = address {
+                copy_to_clipboard(&address);
             }
         });
     }
@@ -778,6 +783,24 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
             let Some(row) = row else { return };
             app.online.borrow_mut().selected_contact = Some(row.index() as usize);
             schedule_online_refresh(&app);
+        });
+    }
+    {
+        let app = app.clone();
+        ui.contact_copy.connect_clicked(move |_| {
+            let address = {
+                let online = app.online.borrow();
+                online.selected_contact.and_then(|index| {
+                    online
+                        .store
+                        .as_ref()
+                        .and_then(|store| store.contact(index))
+                        .map(|contact| contact.address.clone())
+                })
+            };
+            if let Some(address) = address {
+                copy_to_clipboard(&address);
+            }
         });
     }
     {
@@ -899,12 +922,10 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
         if ui.identity_nickname.text() != identity.nickname {
             ui.identity_nickname.set_text(&identity.nickname);
         }
-        ui.identity_address.set_text(&identity.address);
-        ui.identity_public
-            .set_text(&format!("Client key: {}", identity.client_public));
+        ui.identity_address
+            .set_text(&middle_address(&identity.address));
     } else {
         ui.identity_address.set_text("No identity yet.");
-        ui.identity_public.set_text("");
     }
     ui.identity_copy.set_sensitive(identity.is_some());
     ui.identity_generate
@@ -950,7 +971,7 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
         let name = gtk::Label::new(Some(&contact.nickname));
         name.set_xalign(0.0);
         name.add_css_class("title-3");
-        let address = gtk::Label::new(Some(&short_address(&contact.address)));
+        let address = gtk::Label::new(Some(&middle_address(&contact.address)));
         address.set_xalign(0.0);
         address.add_css_class("monospace");
         address.add_css_class("dim-label");
@@ -970,7 +991,9 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
 
     if let Some(contact) = selected.and_then(|index| contacts.get(index)) {
         ui.contact_title.set_text(&contact.nickname);
-        ui.contact_address_label.set_text(&contact.address);
+        ui.contact_address_label
+            .set_text(&middle_address(&contact.address));
+        ui.contact_copy.set_sensitive(true);
         let variant = online_variant_for_app(app);
         ui.challenge_button.set_sensitive(
             tailcat_version.is_some()
@@ -998,6 +1021,7 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
     } else {
         ui.contact_title.set_text("Select a contact");
         ui.contact_address_label.set_text("");
+        ui.contact_copy.set_sensitive(false);
         ui.challenge_button.set_sensitive(false);
         ui.delete_contact.set_sensitive(false);
         ui.settings_label
