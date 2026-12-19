@@ -515,6 +515,11 @@ fn show_online_game_view(app: &Rc<App>) {
         view.mode_title.set_text("Online");
         view.mode_hint.set_text("Online game over tailcat");
     }
+    // The board was hidden while the challenge was accepted. Queue a redraw
+    // after the board page is mapped so it does not keep the previous game's
+    // frame.
+    let app = app.clone();
+    gtk::glib::idle_add_local_once(move || app.board.queue_draw());
 }
 
 fn middle_address(address: &str) -> String {
@@ -1431,8 +1436,8 @@ fn accept_challenge(app: &Rc<App>, conn_id: u64) {
         state.status = "online game started".to_owned();
         state.dirty = true;
     }
-    app.refresh();
     show_online_game_view(app);
+    app.refresh();
     app.status.set_text(&format!(
         "online game started — you play {}",
         side_label(host_is_white)
@@ -1866,8 +1871,8 @@ fn start_guest(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
         state.status = "online game started".to_owned();
         state.dirty = true;
     }
-    app.refresh();
     show_online_game_view(app);
+    app.refresh();
     app.status.set_text(&format!(
         "online game started — you play {}, opponent {}",
         side_label(local_is_white),
