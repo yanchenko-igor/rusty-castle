@@ -500,3 +500,10 @@ tooltip {
   font-weight: 700;
   min-height: 38px;
 }
+
+.online-row {
+  background-color: #171a1e;
+  border: 1px solid #2e3238;
+  border-radius: 10px;
+  padding: 8px 10px;
+}

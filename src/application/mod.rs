@@ -9,6 +9,7 @@ pub mod engine_options;
 pub mod engine_session;
 pub mod history;
 pub mod material;
+pub mod online;
 pub mod review;
 pub mod reviewer;
 pub mod tournament;
@@ -42,6 +43,8 @@ pub struct Session {
     reviewing_history: bool,
     /// The side that ran out of time, when the game ended on the clock.
     timed_out: Option<crate::application::clock::Side>,
+    /// A result agreed or announced outside the position, such as resignation.
+    forced_result: Option<String>,
     /// Set when playing a non-standard variant.
     variant: Option<crate::domain::variants::VariantPositionState>,
 }
@@ -206,6 +209,7 @@ impl Session {
         self.recorded_clock = None;
         self.reviewing_history = false;
         self.timed_out = None;
+        self.forced_result = None;
         self.variant = None;
     }
 
@@ -251,6 +255,7 @@ impl Session {
         self.recorded_clock = None;
         self.reviewing_history = false;
         self.timed_out = None;
+        self.forced_result = None;
         self.variant = None;
     }
 
@@ -311,7 +316,7 @@ impl Session {
 
     /// Whether the active game has ended, variant-aware.
     pub fn is_variant_game_over(&self) -> bool {
-        if self.timed_out.is_some() {
+        if self.timed_out.is_some() || self.forced_result.is_some() {
             return true;
         }
         match &self.variant {
@@ -350,6 +355,7 @@ impl Session {
         self.recorded_clock = None;
         self.reviewing_history = false;
         self.timed_out = None;
+        self.forced_result = None;
         // A variant game restarts in its own variant, not the standard start.
         if let Some(variant) = &self.variant {
             self.variant = Some(crate::domain::variants::VariantPositionState::start(
@@ -370,6 +376,7 @@ impl Session {
         self.recorded_clock = None;
         self.reviewing_history = false;
         self.timed_out = None;
+        self.forced_result = None;
         Ok(())
     }
 
@@ -406,11 +413,14 @@ impl Session {
 
     /// Whether the live game has ended, by rule or on the clock.
     pub fn is_game_over(&self) -> bool {
-        self.timed_out.is_some() || self.accepted.is_game_over()
+        self.timed_out.is_some() || self.forced_result.is_some() || self.accepted.is_game_over()
     }
 
     /// The game result, when the game has ended.
     pub fn outcome(&self) -> Option<String> {
+        if let Some(result) = &self.forced_result {
+            return Some(result.clone());
+        }
         if let Some(side) = self.timed_out {
             return Some(
                 match side {
@@ -421,6 +431,30 @@ impl Session {
             );
         }
         self.accepted.outcome()
+    }
+
+    /// Ends the game with an agreed or declared result, such as resignation.
+    pub fn finish_with(&mut self, result: &str) {
+        if self.is_game_over() {
+            return;
+        }
+        self.forced_result = Some(result.to_owned());
+        if let Some(clock) = self.clock.as_mut() {
+            clock.pause();
+        }
+    }
+
+    /// Replaces the clock with authoritative values from an online host.
+    pub fn sync_clock(
+        &mut self,
+        white: std::time::Duration,
+        black: std::time::Duration,
+        turn: crate::application::clock::Side,
+        running: bool,
+    ) {
+        if let Some(clock) = self.clock.as_mut() {
+            clock.set_state(white, black, turn, running);
+        }
     }
 
     /// Ends the game because a side ran out of time.
@@ -444,6 +478,7 @@ impl Session {
         self.recorded_clock = None;
         self.reviewing_history = false;
         self.timed_out = None;
+        self.forced_result = None;
     }
 
     pub fn clock(&self) -> Option<&crate::application::clock::Clock> {
@@ -536,6 +571,7 @@ impl Session {
         self.recorded_clock = None;
         self.reviewing_history = false;
         self.timed_out = None;
+        self.forced_result = None;
         Ok(())
     }
 

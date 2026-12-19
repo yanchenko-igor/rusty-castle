@@ -193,6 +193,15 @@ impl Clock {
         }
     }
 
+    /// Replaces the clock state from an authoritative source.
+    pub fn set_state(&mut self, white: Duration, black: Duration, turn: Side, running: bool) {
+        self.white = white;
+        self.black = black;
+        self.turn = turn;
+        self.running = running;
+        self.pending_increment = Duration::ZERO;
+    }
+
     /// The remaining time for both sides.
     pub fn snapshot(&self) -> ClockSnapshot {
         ClockSnapshot {

@@ -6,6 +6,7 @@
 
 pub mod board;
 pub mod helpers;
+pub mod online;
 pub mod pieces;
 
 use std::cell::RefCell;
@@ -551,6 +552,11 @@ struct App {
     time_control: Rc<std::cell::Cell<TimeControl>>,
     /// The selected variant profile index.
     variant_index: Rc<std::cell::Cell<usize>>,
+    /// Online identity, tailcat transport, challenges, and active game.
+    online: Rc<RefCell<online::OnlineState>>,
+    online_ui: Rc<RefCell<Option<Rc<online::OnlineUi>>>>,
+    online_panel: Rc<RefCell<Option<Rc<online::OnlinePanel>>>>,
+    online_view: Rc<RefCell<Option<online::OnlineView>>>,
     window: ApplicationWindow,
 }
 
@@ -762,7 +768,7 @@ impl App {
     }
 
     /// Plays a move from the entry box or a board click.
-    fn play(&self, text: &str) {
+    fn play(self: &Rc<Self>, text: &str) {
         // A tournament game takes the move first.
         if self.run.borrow().is_some() {
             let result = {
@@ -800,6 +806,11 @@ impl App {
             return;
         }
 
+        if crate::presentation::online::has_active_game(self) {
+            crate::presentation::online::play_online(self, text);
+            return;
+        }
+
         let result = {
             let mut session = self.session.borrow_mut();
             if session.variant().is_some() {
@@ -834,6 +845,12 @@ impl App {
     /// Starts a fresh game from the Play setup choices.
     fn start_game(&self) {
         use crate::application::clock::Side;
+
+        if online::has_active_game(self) {
+            self.status
+                .set_text("finish the online game before starting another game");
+            return;
+        }
 
         let opponent_computer = self.opponent_computer.get();
         let control = self.time_control.get();
@@ -1264,6 +1281,10 @@ fn build_ui(app: &Application) {
         side_choice: Rc::new(std::cell::Cell::new(SideChoice::White)),
         time_control: Rc::new(std::cell::Cell::new(saved_time_control)),
         variant_index: Rc::new(std::cell::Cell::new(0)),
+        online: Rc::new(RefCell::new(online::OnlineState::load())),
+        online_ui: Rc::new(RefCell::new(None)),
+        online_panel: Rc::new(RefCell::new(None)),
+        online_view: Rc::new(RefCell::new(None)),
         window: window.clone(),
     });
 
@@ -1295,6 +1316,9 @@ fn build_ui(app: &Application) {
     {
         let app = app_state.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            if online::handle_clock_tick(&app) {
+                return gtk::glib::ControlFlow::Continue;
+            }
             let mut session = app.session.borrow_mut();
             if session.clock().is_none() {
                 return gtk::glib::ControlFlow::Continue;
@@ -1353,6 +1377,9 @@ fn build_ui(app: &Application) {
     panel_stack.set_vhomogeneous(false);
     panel_stack.add_named(&build_play_panel(&app_state), Some("play"));
     panel_stack.add_named(&build_analyze_panel(&app_state), Some("analyze"));
+    let (online_panel, online_panel_ui) = online::build_online_panel(&app_state);
+    *app_state.online_panel.borrow_mut() = Some(online_panel_ui);
+    panel_stack.add_named(&online_panel, Some("online"));
 
     let mode_title = gtk::Label::new(Some("Play"));
     mode_title.add_css_class("mode-title");
@@ -1366,6 +1393,8 @@ fn build_ui(app: &Application) {
 
     let board_page = board_and_panel(&app_state, &panel_stack);
     let engines_page = build_engines_screen(&app_state);
+    let (identities_page, identities_ui) = online::build_identities_screen(&app_state);
+    *app_state.online_ui.borrow_mut() = Some(identities_ui);
     let content_stack = gtk::Stack::new();
     content_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     content_stack.set_vhomogeneous(false);
@@ -1373,6 +1402,7 @@ fn build_ui(app: &Application) {
     content_stack.set_hexpand(true);
     content_stack.add_named(&board_page, Some("board"));
     content_stack.add_named(&engines_page, Some("engines"));
+    content_stack.add_named(&identities_page, Some("identities"));
 
     let move_strip = build_move_strip(&app_state);
     let view = gtk::Box::new(Orientation::Vertical, 0);
@@ -1397,10 +1427,12 @@ fn build_ui(app: &Application) {
     rail.append(&mark);
 
     let mut group: Option<gtk::ToggleButton> = None;
+    let mut nav_play: Option<gtk::ToggleButton> = None;
     for (name, label, icon_name) in [
         ("play", "Play", "media-playback-start-symbolic"),
         ("analyze", "Analyze", "edit-find-symbolic"),
         ("engines", "Engines", "preferences-system-symbolic"),
+        ("identities", "Identities", "system-users-symbolic"),
     ] {
         let button = gtk::ToggleButton::new();
         button.add_css_class("nav-button");
@@ -1418,12 +1450,16 @@ fn build_ui(app: &Application) {
         content.append(&text);
         button.set_child(Some(&content));
 
+        if name == "play" {
+            nav_play = Some(button.clone());
+        }
         if let Some(previous) = &group {
             button.set_group(Some(previous));
         } else {
             group = Some(button.clone());
             button.set_active(true);
         }
+        let app = app_state.clone();
         let panel_stack = panel_stack.clone();
         let content_stack = content_stack.clone();
         let move_strip = move_strip.clone();
@@ -1435,19 +1471,46 @@ fn build_ui(app: &Application) {
                 mode_hint.set_text(match name {
                     "play" => "Board, clocks, and opponents",
                     "analyze" => "Engine review and game history",
+                    "identities" => "Tailcat identity, contacts, and challenges",
                     _ => "Engine presets, purposes, and role defaults",
                 });
-                if name == "engines" {
-                    content_stack.set_visible_child_name("engines");
-                    move_strip.set_visible(false);
-                } else {
-                    content_stack.set_visible_child_name("board");
-                    panel_stack.set_visible_child_name(name);
-                    move_strip.set_visible(true);
+                if name == "play" && online::has_active_game(&app) {
+                    mode_title.set_text("Online");
+                    mode_hint.set_text("Online game over tailcat");
+                }
+                match name {
+                    "engines" => {
+                        content_stack.set_visible_child_name("engines");
+                        move_strip.set_visible(false);
+                    }
+                    "identities" => {
+                        content_stack.set_visible_child_name("identities");
+                        move_strip.set_visible(false);
+                    }
+                    _ => {
+                        content_stack.set_visible_child_name("board");
+                        if name == "play" && online::has_active_game(&app) {
+                            panel_stack.set_visible_child_name("online");
+                        } else {
+                            panel_stack.set_visible_child_name(name);
+                        }
+                        move_strip.set_visible(true);
+                    }
                 }
             }
         });
         rail.append(&button);
+    }
+
+    if let Some(nav_play) = nav_play {
+        *app_state.online_view.borrow_mut() = Some(online::OnlineView {
+            panel_stack: panel_stack.clone(),
+            content_stack: content_stack.clone(),
+            move_strip: move_strip.clone(),
+            mode_title: mode_title.clone(),
+            mode_hint: mode_hint.clone(),
+            nav_play,
+        });
     }
 
     let root = gtk::Box::new(Orientation::Horizontal, 0);
@@ -1456,6 +1519,14 @@ fn build_ui(app: &Application) {
     root.append(&rail);
     root.append(&view);
     app_state.window.set_child(Some(&root));
+    {
+        let app = app_state.clone();
+        app_state.window.connect_close_request(move |_| {
+            online::shutdown_online(&app);
+            app.stop_engine();
+            gtk::glib::Propagation::Proceed
+        });
+    }
 
     wire_board(&app_state);
     wire_entry(&app_state);
@@ -1463,6 +1534,13 @@ fn build_ui(app: &Application) {
     wire_move_list(&app_state);
 
     app_state.refresh();
+    {
+        let app = app_state.clone();
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            online::poll_online_events(&app);
+            gtk::glib::ControlFlow::Continue
+        });
+    }
     {
         let history = app_state.history.borrow();
         rebuild_games_list(&app_state.games_list, &history);

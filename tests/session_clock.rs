@@ -198,3 +198,38 @@ fn gm03_white_timeout_gives_black_the_win() {
     assert_eq!(session.outcome().as_deref(), Some("0-1"));
     assert!(session.is_game_over());
 }
+
+#[test]
+fn gm03_sync_clock_sets_the_host_state() {
+    let mut session = Session::default();
+    session.start_clock(incremental(300, 0));
+    session.clock_mut().expect("clock").start();
+    session.sync_clock(
+        Duration::from_secs(280),
+        Duration::from_secs(290),
+        Side::Black,
+        true,
+    );
+    let clock = session.clock().expect("clock");
+    assert_eq!(clock.remaining(Side::White), Duration::from_secs(280));
+    assert_eq!(clock.remaining(Side::Black), Duration::from_secs(290));
+    assert_eq!(clock.turn(), Side::Black);
+    assert!(clock.is_running());
+}
+
+#[test]
+fn gm03_finish_with_a_result_ends_the_game() {
+    let mut session = Session::default();
+    session.play_coordinate_move("e2e4").expect("e4");
+    session.finish_with("0-1");
+    assert!(session.is_game_over());
+    assert_eq!(session.outcome().as_deref(), Some("0-1"));
+    assert!(session.play_coordinate_move("e7e5").is_err());
+    assert_eq!(
+        session
+            .to_history_entry("Online game")
+            .expect("entry")
+            .result,
+        "0-1"
+    );
+}

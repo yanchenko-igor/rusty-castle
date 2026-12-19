@@ -46,6 +46,9 @@ The package declares the binary license (`GPL-3.0-or-later` because of
 Shakmaty), while the source remains MIT; `docs/LICENSING.md` explains the
 distinction.
 
+Online play uses the optional `tailcat` CLI from AUR. It is intentionally an
+optional dependency: the rest of the application works without it.
+
 For an AUR/release package, replace the local `git+file://` source with the
 GitHub release tarball:
 

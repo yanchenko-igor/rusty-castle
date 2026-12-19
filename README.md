@@ -57,6 +57,31 @@ makepkg -si
 It builds the current committed checkout. For an AUR/release package, point the
 source at the GitHub release tarball instead; see [docs/RELEASE.md](docs/RELEASE.md).
 
+Online play needs the optional Tailcat CLI from AUR:
+
+```sh
+yay -S tailcat
+```
+
+### Online play
+
+Online play uses the optional [Tailcat](https://tailcat.dev/) CLI. Install it
+from AUR:
+
+```sh
+yay -S tailcat
+```
+
+On the **Identities** screen, generate one local identity, keep its address
+private, then add contacts by nickname and address. Toggle **Online** to accept
+tunnels, and choose a contact to send a challenge. Incoming challenges show
+whether the challenger is in the contact list and require explicit acceptance.
+Online games currently support Standard and Chess960 and use the variant, time
+control, and side selected on the Play tab.
+
+Tailcat uses the public DERP relays by default; no Tailscale account or root
+access is required.
+
 ### Continuous integration
 
 GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and
@@ -84,6 +109,7 @@ build.
 - Play setup: human or computer opponent, White/Black/Random side with a flipped board, and bullet/blitz/rapid/daily time-control presets; Start game launches the engine and clock
 - Clocks: incremental and per-move, stopping on game end; timeouts end the game immediately and are recorded in history; reviews replay the clock after each inspected move
 - Engine presets: named UCI configurations with separate defaults for analysis and computer opponents, an in-place handshake test, and automatic option discovery; the Engines screen works without the board
+- Online play over tailcat: one saved identity, named contacts, incoming challenge approval, Standard and Chess960; requires the optional `tailcat` AUR package
 - Engine command, depth, and UCI option values persisted across sessions
 - Game history, moves, and reviews stored in a local SQLite database; PGN import/export preserved
 - Board coordinates and single-instance application
