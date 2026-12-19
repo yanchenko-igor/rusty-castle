@@ -861,8 +861,19 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
                 return;
             }
             let Some(row) = row else { return };
-            app.online.borrow_mut().selected_contact = Some(row.index() as usize);
-            schedule_online_refresh(&app);
+            let index = row.index() as usize;
+            let changed = {
+                let mut online = app.online.borrow_mut();
+                if online.selected_contact == Some(index) {
+                    false
+                } else {
+                    online.selected_contact = Some(index);
+                    true
+                }
+            };
+            if changed {
+                schedule_online_refresh(&app);
+            }
         });
     }
     {
@@ -1080,11 +1091,17 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
         ui.contacts_list.append(&row);
     }
     let selected = selected.filter(|index| *index < contacts.len());
+    let current = ui
+        .contacts_list
+        .selected_row()
+        .map(|row| row.index() as usize);
     if let Some(index) = selected {
-        if let Some(row) = ui.contacts_list.row_at_index(index as i32) {
+        if current != Some(index)
+            && let Some(row) = ui.contacts_list.row_at_index(index as i32)
+        {
             ui.contacts_list.select_row(Some(&row));
         }
-    } else {
+    } else if current.is_some() {
         ui.contacts_list.unselect_all();
     }
 
