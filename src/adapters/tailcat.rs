@@ -14,6 +14,30 @@ use std::{
 
 use crate::adapters::online_store::LocalIdentity;
 
+/// Ask Linux to terminate a child when this process exits, so a killed app
+/// does not leave a tailcat server or client holding the same identity online.
+#[cfg(target_os = "linux")]
+fn die_with_parent(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+
+    const PR_SET_PDEATHSIG: i32 = 1;
+    const SIGTERM: i32 = 15;
+    unsafe extern "C" {
+        fn prctl(option: i32, ...) -> i32;
+    }
+    // SAFETY: prctl(PR_SET_PDEATHSIG) is async-signal-safe and only affects
+    // the forked child before exec.
+    unsafe {
+        command.pre_exec(move || {
+            prctl(PR_SET_PDEATHSIG, SIGTERM);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn die_with_parent(_command: &mut Command) {}
+
 /// The virtual tailcat port used by the chess protocol.
 pub const REMOTE_PORT: u16 = 39_876;
 
@@ -124,13 +148,16 @@ impl TailcatServer {
     /// Starts a listener and waits until tailcat reports that it is ready.
     pub fn start(server_key: &Path, local_port: u16) -> Result<Self, String> {
         let mapping = format!("{REMOTE_PORT}:127.0.0.1:{local_port}");
-        let mut child = Command::new(program())
+        let mut command = Command::new(program());
+        command
             .arg(format!("--key={}", server_key.display()))
             .arg("serve")
             .arg(mapping)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        die_with_parent(&mut command);
+        let mut child = command
             .spawn()
             .map_err(|error| format!("could not start tailcat: {error}"))?;
         let stderr = child
@@ -178,13 +205,16 @@ impl Drop for TailcatServer {
 
 /// Starts a tailcat client using stdin/stdout as the tunnel stream.
 pub fn spawn_client(client_key: &Path, address: &str) -> Result<Child, String> {
-    Command::new(program())
+    let mut command = Command::new(program());
+    command
         .arg(format!("--key={}", client_key.display()))
         .arg(address)
         .arg(REMOTE_PORT.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    die_with_parent(&mut command);
+    command
         .spawn()
         .map_err(|error| format!("could not start tailcat: {error}"))
 }
