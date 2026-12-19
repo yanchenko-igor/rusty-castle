@@ -79,6 +79,10 @@ whether the challenger is in the contact list and require explicit acceptance.
 Online games currently support Standard and Chess960 and use the variant, time
 control, and side selected on the Play tab.
 
+While a game connection is open, use the **Messages** screen to chat with your
+opponent. Chat history is stored per peer address in the private online data
+directory and is capped at 500 lines per conversation.
+
 Tailcat uses the public DERP relays by default; no Tailscale account or root
 access is required.
 
@@ -132,7 +136,7 @@ build.
 - Play setup: human or computer opponent, White/Black/Random side with a flipped board, and bullet/blitz/rapid/daily time-control presets; Start game launches the engine and clock
 - Clocks: incremental and per-move, stopping on game end; timeouts end the game immediately and are recorded in history; reviews replay the clock after each inspected move
 - Engine presets: named UCI configurations with separate defaults for analysis and computer opponents, an in-place handshake test, and automatic option discovery; the Engines screen works without the board
-- Online play over tailcat: one saved identity, named contacts, incoming challenge approval, Standard and Chess960; requires the optional `tailcat` AUR package
+- Online play over tailcat: one saved identity, named contacts, incoming challenge approval, Standard and Chess960, and in-game chat via the Messages screen; requires the optional `tailcat` AUR package
 - Engine command, depth, and UCI option values persisted across sessions
 - Game history, moves, and reviews stored in a local SQLite database; PGN import/export preserved
 - Board coordinates and single-instance application
