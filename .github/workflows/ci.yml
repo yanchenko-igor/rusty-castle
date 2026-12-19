@@ -36,7 +36,7 @@ jobs:
       # Arch container.
       - name: Checkout
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          REPO_TOKEN: ${{ github.token }}
         run: |
           # The runner-owned workspace is mounted into the root container.
           git config --global --add safe.directory "$PWD"
@@ -47,7 +47,12 @@ jobs:
           else
             ref="$GITHUB_SHA"
           fi
-          git -c http.extraheader="Authorization: token $GITHUB_TOKEN" fetch -q --depth 1 origin "$ref"
+          if [ -z "$REPO_TOKEN" ]; then
+            echo "REPO_TOKEN is empty" >&2
+            exit 1
+          fi
+          auth=$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 -w0)
+          git -c http.extraheader="Authorization: Basic $auth" fetch -q --depth 1 origin "$ref"
           git checkout -q FETCH_HEAD
 
       - name: Format
