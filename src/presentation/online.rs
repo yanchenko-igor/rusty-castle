@@ -1687,18 +1687,32 @@ pub(super) fn chat_status(app: &App) -> String {
     app.online.borrow().chat_status.clone()
 }
 
-pub(super) fn is_online(app: &App) -> bool {
-    app.online.borrow().online
+/// Whether a message to `address` can be delivered right now: an active game
+/// connection or any open connection to that peer.
+pub(super) fn chat_connected(app: &App, address: &str) -> bool {
+    let state = app.online.borrow();
+    if state
+        .active
+        .as_ref()
+        .and_then(|active| active.remote_address.as_deref())
+        == Some(address)
+    {
+        return true;
+    }
+    state
+        .connections
+        .values()
+        .any(|connection| connection.remote_address.as_deref() == Some(address))
 }
 
-pub(super) fn chat_reachable(app: &App, address: &str) -> bool {
+/// Whether messaging is possible at all: online with a local identity.
+pub(super) fn chat_ready(app: &App) -> bool {
     let state = app.online.borrow();
     state.online
         && state
-            .active
+            .store
             .as_ref()
-            .and_then(|active| active.remote_address.as_deref())
-            == Some(address)
+            .is_some_and(|store| store.identity().is_some())
 }
 
 pub(super) fn set_chat_status(app: &App, status: String) {
@@ -1726,33 +1740,106 @@ fn record_chat(app: &App, address: &str, from_me: bool, text: &str) {
     state.chat_status.clear();
 }
 
-/// Sends a chat line to the peer at `address` if a connection is open.
+/// Sends a chat line to the peer at `address`.
+///
+/// Uses the active game connection when there is one, otherwise any open
+/// connection to that peer, otherwise dials the contact the same way a
+/// challenge does — being online is enough to message someone.
 pub(super) fn send_chat(app: &Rc<App>, address: &str, text: &str) -> bool {
-    let active = app.online.borrow().active.clone();
-    let peer = active.as_ref().and_then(|active| {
-        if active.remote_address.as_deref() == Some(address) {
-            Some((active.peer.clone(), active.id.clone()))
-        } else {
-            None
-        }
-    });
-    let Some((peer, game_id)) = peer else {
-        app.online.borrow_mut().chat_status =
-            "Not connected to this contact — start a game to chat.".to_owned();
-        super::messages::refresh_messages_ui(app);
-        return false;
-    };
     let text = text.trim();
     if text.is_empty() {
         return false;
     }
+    let active = app.online.borrow().active.clone();
+    if let Some(active) = active
+        && active.remote_address.as_deref() == Some(address)
+    {
+        record_chat(app, address, true, text);
+        active.peer.send(OnlineMessage::Chat {
+            id: Some(active.id.clone()),
+            text: text.to_owned(),
+        });
+        super::messages::refresh_messages_ui(app);
+        return true;
+    }
+    let existing = {
+        let state = app.online.borrow();
+        state
+            .connections
+            .values()
+            .find(|connection| connection.remote_address.as_deref() == Some(address))
+            .map(|connection| connection.peer.clone())
+    };
+    let peer = match existing {
+        Some(peer) => Some(peer),
+        None => match dial_chat_connection(app, address) {
+            Ok(peer) => Some(peer),
+            Err(error) => {
+                app.online.borrow_mut().chat_status = error;
+                super::messages::refresh_messages_ui(app);
+                return false;
+            }
+        },
+    };
+    let Some(peer) = peer else { return false };
     record_chat(app, address, true, text);
     peer.send(OnlineMessage::Chat {
-        id: Some(game_id),
+        id: None,
         text: text.to_owned(),
     });
     super::messages::refresh_messages_ui(app);
     true
+}
+
+/// Opens a tailcat connection to `address` for chat, without a challenge.
+fn dial_chat_connection(app: &Rc<App>, address: &str) -> Result<Peer, String> {
+    let (identity, client_key, event_tx, next_id) = {
+        let state = app.online.borrow();
+        let Some(store) = state.store.as_ref() else {
+            return Err("identity storage is unavailable".to_owned());
+        };
+        let Some(identity) = store.identity().cloned() else {
+            return Err("generate an identity first".to_owned());
+        };
+        if !state.online {
+            return Err("go online on the Identities screen to send messages".to_owned());
+        }
+        (
+            identity,
+            store.client_key_path(),
+            state.event_tx.clone(),
+            state.next_id.clone(),
+        )
+    };
+    if address == identity.address {
+        return Err("cannot message your own identity".to_owned());
+    }
+    let child =
+        tailcat::spawn_client(&client_key, address).map_err(|error| format!("message: {error}"))?;
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    let peer =
+        spawn_child_peer(id, child, event_tx).map_err(|error| format!("message: {error}"))?;
+    {
+        let mut state = app.online.borrow_mut();
+        state.connections.insert(
+            id,
+            Connection {
+                peer: peer.clone(),
+                remote_version: None,
+                remote_nickname: None,
+                remote_address: Some(address.to_owned()),
+                challenge_id: None,
+                pending_outgoing: None,
+            },
+        );
+        state.dirty = true;
+    }
+    peer.send(OnlineMessage::Hello {
+        version: PROTOCOL_VERSION,
+        nickname: identity.nickname,
+        address: identity.address,
+    });
+    Ok(peer)
 }
 
 pub(super) fn resign_online(app: &Rc<App>) {

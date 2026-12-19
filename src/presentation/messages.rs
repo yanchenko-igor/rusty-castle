@@ -218,14 +218,14 @@ fn refresh_messages_ui_with(app: &Rc<App>, ui: &Rc<MessagesUi>) {
             ui.peer_title
                 .set_text(&online::chat_peer_label(app, address));
             ui.peer_address.set_text(&online::middle_address(address));
-            let reachable = online::chat_reachable(app, address);
-            let online_now = online::is_online(app);
+            let reachable = online::chat_ready(app);
+            let connected = online::chat_connected(app, address);
             ui.peer_status.set_text(if !status.is_empty() {
                 &status
-            } else if reachable {
+            } else if connected {
                 "Connected — messages are delivered immediately."
-            } else if online_now {
-                "Start a game with this contact to chat live."
+            } else if reachable {
+                "Online — sending a message opens a connection to this contact."
             } else {
                 "Go online on the Identities screen to chat."
             });
@@ -237,7 +237,7 @@ fn refresh_messages_ui_with(app: &Rc<App>, ui: &Rc<MessagesUi>) {
             ui.peer_title.set_text("No conversations");
             ui.peer_address.set_text("");
             ui.peer_status
-                .set_text("Chat with a contact by starting a game with them while online.");
+                .set_text("Go online on the Identities screen, then pick a contact to message.");
             ui.composer.set_sensitive(false);
             ui.send.set_sensitive(false);
             ui.clear.set_sensitive(false);
