@@ -96,6 +96,15 @@ XDG_CONFIG_HOME=/tmp/rc-b XDG_DATA_HOME=/tmp/rc-b-data \
 The local Tailcat listener otherwise uses an ephemeral loopback port, which is
 already unique per instance.
 
+For online diagnostics, run with:
+
+```sh
+RUSTY_CASTLE_ONLINE_DEBUG=1 cargo run 2>online-debug.log
+```
+
+That writes `[online]` lines for connections, challenges, messages, and game
+transitions to stderr. Normal runs stay silent.
+
 ### Continuous integration
 
 GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and

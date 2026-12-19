@@ -34,6 +34,22 @@ use crate::{
 
 use super::{App, chess960_index, section_label};
 
+/// Online diagnostics are opt-in. Set `RUSTY_CASTLE_ONLINE_DEBUG=1` to get
+/// `[online]` lines on stderr; normal runs stay silent.
+pub(super) fn online_debug_enabled() -> bool {
+    use std::sync::OnceLock;
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RUSTY_CASTLE_ONLINE_DEBUG").is_some())
+}
+
+macro_rules! olog {
+    ($($arg:tt)*) => {
+        if $crate::presentation::online::online_debug_enabled() {
+            eprintln!("[online] {}", format_args!($($arg)*));
+        }
+    };
+}
+
 #[derive(Clone)]
 enum PeerCommand {
     Send(OnlineMessage),
@@ -47,11 +63,53 @@ pub struct Peer {
 
 impl Peer {
     pub fn send(&self, message: OnlineMessage) {
+        olog!("send {}", describe_message(&message));
         let _ = self.commands.send(PeerCommand::Send(message));
     }
 
     pub fn close(&self) {
+        olog!("close peer");
         let _ = self.commands.send(PeerCommand::Close);
+    }
+}
+
+fn describe_message(message: &OnlineMessage) -> String {
+    match message {
+        OnlineMessage::Hello { nickname, .. } => format!("hello({nickname})"),
+        OnlineMessage::Challenge { id, variant, .. } => format!("challenge({id}, {variant})"),
+        OnlineMessage::Accept { id } => format!("accept({id})"),
+        OnlineMessage::Decline { id, .. } => format!("decline({id})"),
+        OnlineMessage::Start { id, variant, .. } => format!("start({id}, {variant})"),
+        OnlineMessage::MoveIntent { id, uci, .. } => format!("move_intent({id}, {uci})"),
+        OnlineMessage::MoveApplied { id, uci, .. } => format!("move_applied({id}, {uci})"),
+        OnlineMessage::MoveRejected { id, .. } => format!("move_rejected({id})"),
+        OnlineMessage::ClockSync { id, .. } => format!("clock_sync({id})"),
+        OnlineMessage::Resign { id } => format!("resign({id})"),
+        OnlineMessage::GameOver { id, result, reason } => {
+            format!("game_over({id}, {result}, {reason})")
+        }
+    }
+}
+
+fn session_summary(app: &App) -> String {
+    let session = app.session.borrow();
+    format!(
+        "history={} over={} outcome={:?} inspected={:?} fen={}",
+        session.history().len(),
+        session.is_game_over(),
+        session.outcome(),
+        session.inspected_index(),
+        session.accepted_position().fen()
+    )
+}
+
+fn active_summary(app: &App) -> String {
+    match app.online.borrow().active.as_ref() {
+        Some(active) => format!(
+            "active(conn={}, id={}, host={}, white={})",
+            active.conn_id, active.id, active.is_host, active.local_is_white
+        ),
+        None => "active=none".to_owned(),
     }
 }
 
@@ -213,6 +271,7 @@ fn spawn_peer(
         commands: command_tx,
     };
     if announce_incoming {
+        olog!("incoming connection conn={id}");
         let _ = event_tx.send(OnlineEvent::IncomingOpened {
             id,
             peer: peer.clone(),
@@ -278,6 +337,7 @@ fn spawn_peer(
                     }
                     match OnlineMessage::decode(line) {
                         Ok(message) => {
+                            olog!("recv conn={id} {}", describe_message(&message));
                             if event_tx
                                 .send(OnlineEvent::PeerMessage { id, message })
                                 .is_err()
@@ -304,6 +364,7 @@ fn spawn_peer(
             let _ = child.wait();
         }
         let _ = reader_child; // keeps the shared child alive while reading
+        olog!("peer disconnected conn={id} reason={reason}");
         let _ = event_tx.send(OnlineEvent::PeerDisconnected { id, reason });
     });
 
@@ -383,6 +444,7 @@ fn bind_online_listener() -> Result<TcpListener, String> {
 }
 
 fn start_online(app: &Rc<App>) {
+    olog!("start_online requested");
     let (identity, server_key, stop) = {
         let mut online = app.online.borrow_mut();
         let prepared = match online.store.as_ref() {
@@ -468,6 +530,7 @@ fn start_online(app: &Rc<App>) {
 }
 
 fn stop_online(app: &Rc<App>) {
+    olog!("stop_online requested {}", active_summary(app));
     let (stop, peers, active) = {
         let mut online = app.online.borrow_mut();
         online.online = false;
@@ -507,6 +570,7 @@ pub(super) fn has_active_game(app: &App) -> bool {
 }
 
 fn show_online_game_view(app: &Rc<App>) {
+    olog!("show_online_game_view {}", active_summary(app));
     if let Some(view) = app.online_view.borrow().as_ref() {
         view.nav_play.set_active(true);
         view.panel_stack.set_visible_child_name("online");
@@ -1272,6 +1336,10 @@ fn add_contact(app: &Rc<App>, ui: &OnlineUi) {
 }
 
 fn start_challenge(app: &Rc<App>, contact_index: usize) {
+    olog!(
+        "start_challenge contact={contact_index} {}",
+        active_summary(app)
+    );
     let (identity, contact, variant, control, color, event_tx, next_id, client_key) = {
         let state = app.online.borrow();
         let Some(store) = state.store.as_ref() else {
@@ -1366,6 +1434,7 @@ fn start_challenge(app: &Rc<App>, contact_index: usize) {
 }
 
 fn decline_challenge(app: &Rc<App>, conn_id: u64) {
+    olog!("decline_challenge conn={conn_id}");
     let (peer, challenge_id) = {
         let mut state = app.online.borrow_mut();
         state
@@ -1392,9 +1461,11 @@ fn decline_challenge(app: &Rc<App>, conn_id: u64) {
 }
 
 fn accept_challenge(app: &Rc<App>, conn_id: u64) {
+    olog!("accept_challenge conn={conn_id} {}", active_summary(app));
     let (challenge, peer, identity) = {
         let mut state = app.online.borrow_mut();
         if state.active.is_some() {
+            olog!("accept rejected: active game exists");
             app.status.set_text("finish the current online game first");
             return;
         }
@@ -1403,10 +1474,12 @@ fn accept_challenge(app: &Rc<App>, conn_id: u64) {
             .iter()
             .position(|challenge| challenge.conn_id == conn_id)
         else {
+            olog!("accept rejected: no challenge for conn={conn_id}");
             return;
         };
         let challenge = state.challenges[index].clone();
         let Some(connection) = state.connections.remove(&conn_id) else {
+            olog!("accept rejected: no connection for conn={conn_id}");
             return;
         };
         let Some(identity) = state
@@ -1425,6 +1498,11 @@ fn accept_challenge(app: &Rc<App>, conn_id: u64) {
     let variant = challenge.variant;
     let control = challenge.time_control;
     let host_is_white = challenge.color != "white";
+    olog!(
+        "accepting challenge conn={conn_id} id={} variant={:?} host_is_white={host_is_white}",
+        challenge.id,
+        variant
+    );
     let (white, black) = if host_is_white {
         (identity.nickname.clone(), challenge.nickname.clone())
     } else {
@@ -1472,6 +1550,7 @@ fn accept_challenge(app: &Rc<App>, conn_id: u64) {
         state.status = "online game started".to_owned();
         state.dirty = true;
     }
+    olog!("host game started {}", session_summary(app));
     show_online_game_view(app);
     app.refresh();
     app.status.set_text(&format!(
@@ -1509,12 +1588,17 @@ fn setup_online_session(
     app.review.borrow_mut().reset();
     app.review_view.clear();
     app.entry.set_text("");
+    olog!("setup_online_session done {}", session_summary(app));
     Ok(())
 }
 
 pub(super) fn resign_online(app: &Rc<App>) {
+    olog!("resign_online {}", active_summary(app));
     let active = app.online.borrow().active.clone();
-    let Some(active) = active else { return };
+    let Some(active) = active else {
+        olog!("resign ignored: no active game");
+        return;
+    };
     if active.is_host {
         let result = if active.local_is_white { "0-1" } else { "1-0" };
         app.session.borrow_mut().finish_with(result);
@@ -1569,6 +1653,7 @@ fn record_online_game(app: &App, active: &ActiveGame) {
 }
 
 fn finish_host(app: &Rc<App>, reason: &str) {
+    olog!("finish_host reason={reason} {}", session_summary(app));
     let active = app.online.borrow().active.clone();
     let Some(active) = active else { return };
     let result = app
@@ -1598,6 +1683,7 @@ fn finish_host(app: &Rc<App>, reason: &str) {
 }
 
 fn finish_guest(app: &Rc<App>, result: &str, reason: &str) {
+    olog!("finish_guest result={result} reason={reason}");
     let active = app.online.borrow().active.clone();
     let Some(active) = active else { return };
     app.session.borrow_mut().finish_with(result);
@@ -1640,6 +1726,7 @@ fn send_move_applied(app: &App, active: &ActiveGame) {
 }
 
 pub(super) fn play_online(app: &Rc<App>, text: &str) {
+    olog!("play_online text={text} {}", active_summary(app));
     let active = app.online.borrow().active.clone();
     let Some(active) = active else { return };
     {
@@ -1698,6 +1785,7 @@ pub(super) fn play_online(app: &Rc<App>, text: &str) {
 }
 
 fn handle_host_move_intent(app: &Rc<App>, id: &str, uci: &str) {
+    olog!("host move intent id={id} uci={uci}");
     let active = app.online.borrow().active.clone();
     let Some(active) = active else { return };
     if !active.is_host || active.id != id {
@@ -1733,6 +1821,7 @@ fn handle_move_applied(
     black_ms: u64,
     turn: &str,
 ) {
+    olog!("move applied id={id} uci={uci} turn={turn}");
     let active = app.online.borrow().active.clone();
     let Some(active) = active else { return };
     if active.is_host || active.id != id {
@@ -1824,6 +1913,7 @@ pub(super) fn handle_clock_tick(app: &Rc<App>) -> bool {
 }
 
 fn decline_incoming(app: &Rc<App>, conn_id: u64, id: &str, reason: &str) {
+    olog!("decline_incoming conn={conn_id} id={id} reason={reason}");
     let peer = app
         .online
         .borrow_mut()
@@ -1907,6 +1997,7 @@ fn start_guest(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
         state.status = "online game started".to_owned();
         state.dirty = true;
     }
+    olog!("guest game started {}", session_summary(app));
     show_online_game_view(app);
     app.refresh();
     app.status.set_text(&format!(
@@ -1918,6 +2009,11 @@ fn start_guest(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
 }
 
 fn handle_message(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
+    olog!(
+        "handle conn={conn_id} {} {}",
+        describe_message(&message),
+        active_summary(app)
+    );
     let active = app.online.borrow().active.clone();
     if let Some(active) = active
         && active.conn_id == conn_id
@@ -2028,6 +2124,10 @@ fn handle_message(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
                 .as_ref()
                 .and_then(|store| store.contact_for_address(&address))
                 .map(|contact| contact.nickname.clone());
+            olog!(
+                "incoming challenge conn={conn_id} id={id} from={nickname} variant={:?}",
+                variant
+            );
             let challenge = ChallengeEntry {
                 conn_id,
                 id: id.clone(),
@@ -2086,6 +2186,10 @@ fn handle_message(app: &Rc<App>, conn_id: u64, message: OnlineMessage) {
 }
 
 fn handle_disconnect(app: &Rc<App>, conn_id: u64, reason: String) {
+    olog!(
+        "disconnect conn={conn_id} reason={reason} {}",
+        active_summary(app)
+    );
     let active = app.online.borrow().active.clone();
     if let Some(active) = active
         && active.conn_id == conn_id
@@ -2132,6 +2236,7 @@ pub(super) fn poll_online_events(app: &Rc<App>) {
     for event in events {
         match event {
             OnlineEvent::ServerReady => {
+                olog!("server ready");
                 let mut state = app.online.borrow_mut();
                 if state.starting {
                     state.starting = false;
@@ -2147,6 +2252,7 @@ pub(super) fn poll_online_events(app: &Rc<App>) {
                 }
             }
             OnlineEvent::ServerFailed(error) => {
+                olog!("server failed: {error}");
                 let mut state = app.online.borrow_mut();
                 if state.starting || state.online {
                     state.starting = false;
