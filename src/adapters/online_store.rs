@@ -142,6 +142,18 @@ impl OnlineStore {
         }
     }
 
+    pub fn rename_contact(&mut self, index: usize, nickname: &str) -> Result<(), Error> {
+        let nickname = nickname.trim();
+        if nickname.is_empty() {
+            return Err(Error::InvalidInput("contact nickname is empty".into()));
+        }
+        let Some(contact) = self.data.contacts.get_mut(index) else {
+            return Err(Error::InvalidInput("contact not found".into()));
+        };
+        contact.nickname = nickname.to_owned();
+        self.save()
+    }
+
     fn save(&self) -> Result<(), Error> {
         let path = self.dir.join("online.json");
         let text = serde_json::to_string_pretty(&self.data)
@@ -264,6 +276,30 @@ mod tests {
         };
         store.add_contact(contact.clone()).expect("first");
         assert!(store.add_contact(contact).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    #[test]
+    fn a_contact_can_be_renamed_in_place() {
+        let dir =
+            std::env::temp_dir().join(format!("rusty-castle-online-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut store = OnlineStore::open(&dir).expect("open");
+        store
+            .add_contact(Contact {
+                nickname: "Old".to_owned(),
+                address: "tc-bob".to_owned(),
+            })
+            .expect("add");
+        store.rename_contact(0, "New").expect("rename");
+        assert_eq!(store.contact(0).expect("contact").nickname, "New");
+        let reopened = OnlineStore::open(&dir).expect("reopen");
+        assert_eq!(reopened.contact(0).expect("contact").nickname, "New");
         let _ = fs::remove_dir_all(dir);
     }
 }

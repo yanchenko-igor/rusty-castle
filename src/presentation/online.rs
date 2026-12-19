@@ -175,7 +175,7 @@ pub struct OnlineUi {
     contact_error: gtk::Label,
     contacts_list: gtk::ListBox,
     challenges_box: gtk::Box,
-    contact_title: gtk::Label,
+    contact_title: gtk::Entry,
     contact_address_label: gtk::Label,
     contact_copy: gtk::Button,
     challenge_button: gtk::Button,
@@ -522,6 +522,16 @@ fn show_online_game_view(app: &Rc<App>) {
     gtk::glib::idle_add_local_once(move || app.board.queue_draw());
 }
 
+fn set_contact_row_name(ui: &OnlineUi, index: usize, name: &str) {
+    if let Some(row) = ui.contacts_list.row_at_index(index as i32)
+        && let Some(content) = row.child()
+        && let Some(child) = content.first_child()
+        && let Some(label) = child.downcast_ref::<gtk::Label>()
+    {
+        label.set_text(name);
+    }
+}
+
 fn middle_address(address: &str) -> String {
     if address.len() <= 28 {
         address.to_owned()
@@ -652,10 +662,11 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
     let right = gtk::Box::new(Orientation::Vertical, 10);
     right.add_css_class("panel-card");
     right.set_hexpand(true);
-    let contact_title = gtk::Label::new(Some("Select a contact"));
-    contact_title.set_xalign(0.0);
-    contact_title.set_wrap(true);
-    contact_title.add_css_class("title-2");
+    let contact_title = gtk::Entry::new();
+    contact_title.set_placeholder_text(Some("Select a contact"));
+    contact_title.set_tooltip_text(Some("Edit the contact nickname"));
+    contact_title.add_css_class("preset-name");
+    contact_title.set_sensitive(false);
     right.append(&contact_title);
     let contact_address_row = gtk::Box::new(Orientation::Horizontal, 6);
     let contact_address_label = gtk::Label::new(None);
@@ -815,6 +826,25 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
             if let Some(index) = index {
                 start_challenge(&app, index);
             }
+        });
+    }
+    {
+        let app = app.clone();
+        let ui_for_signal = ui.clone();
+        ui.contact_title.connect_changed(move |entry| {
+            if ui_for_signal.updating.get() {
+                return;
+            }
+            let name = entry.text().trim().to_owned();
+            if name.is_empty() {
+                return;
+            }
+            let index = app.online.borrow().selected_contact;
+            let Some(index) = index else { return };
+            if let Some(store) = app.online.borrow_mut().store.as_mut() {
+                let _ = store.rename_contact(index, &name);
+            }
+            set_contact_row_name(&ui_for_signal, index, &name);
         });
     }
     {
@@ -995,7 +1025,10 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
     }
 
     if let Some(contact) = selected.and_then(|index| contacts.get(index)) {
-        ui.contact_title.set_text(&contact.nickname);
+        if ui.contact_title.text() != contact.nickname {
+            ui.contact_title.set_text(&contact.nickname);
+        }
+        ui.contact_title.set_sensitive(true);
         ui.contact_address_label
             .set_text(&middle_address(&contact.address));
         ui.contact_copy.set_sensitive(true);
@@ -1024,7 +1057,10 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
                 .set_text("Online play currently supports Standard and Chess960 only.");
         }
     } else {
-        ui.contact_title.set_text("Select a contact");
+        if !ui.contact_title.text().is_empty() {
+            ui.contact_title.set_text("");
+        }
+        ui.contact_title.set_sensitive(false);
         ui.contact_address_label.set_text("");
         ui.contact_copy.set_sensitive(false);
         ui.challenge_button.set_sensitive(false);
