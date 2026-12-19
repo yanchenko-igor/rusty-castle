@@ -59,8 +59,9 @@ source=("$pkgname-$pkgver.tar.gz::https://github.com/yanchenko-igor/rusty-castle
 2. Add real screenshots to the AppStream metadata.
 3. Add a Flatpak manifest and verify the build in a Flatpak sandbox.
 4. Generate PNG icon sizes (16–512 px) or rely on the scalable icon.
-5. CI is configured in `.forgejo/workflows/ci.yaml` for pushes and pull requests:
-   formatting, clippy, tests, and a release build in an Arch Linux container.
+5. CI is configured in `.github/workflows/ci.yml` and
+   `.forgejo/workflows/ci.yaml` for pushes and pull requests: formatting, clippy,
+   tests, and a release build in an Arch Linux container.
 6. Decide whether the binary is distributed through Flathub, GitHub Releases,
    or both.
 7. Tag `v0.1.0` only after the app ID and product name are final.

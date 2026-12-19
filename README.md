@@ -59,9 +59,10 @@ source at the GitHub release tarball instead; see [docs/RELEASE.md](docs/RELEASE
 
 ### Continuous integration
 
+GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and
 Forgejo runs [`.forgejo/workflows/ci.yaml`](.forgejo/workflows/ci.yaml) on pushes
-and pull requests. It uses an Arch Linux container, installs GTK4/SQLite and
-Rust, then checks formatting, runs clippy, the full test suite, and a release
+and pull requests. Both use an Arch Linux container, install GTK4/SQLite and
+Rust, then check formatting, run clippy, the full test suite, and a release
 build.
 
 ### Implemented
