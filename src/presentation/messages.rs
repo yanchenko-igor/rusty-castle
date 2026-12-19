@@ -229,8 +229,8 @@ fn refresh_messages_ui_with(app: &Rc<App>, ui: &Rc<MessagesUi>) {
             } else {
                 "Go online on the Identities screen to chat."
             });
-            ui.composer.set_sensitive(reachable);
-            ui.send.set_sensitive(reachable);
+            ui.composer.set_sensitive(true);
+            ui.send.set_sensitive(true);
             ui.clear.set_sensitive(true);
         }
         None => {
