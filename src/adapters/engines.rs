@@ -44,13 +44,28 @@ pub struct Engine {
 impl Engine {
     /// Launches an engine and sends its protocol initialization commands.
     pub fn launch(program: &str, args: &[&str], protocol: Protocol) -> Result<Self, Error> {
-        let mut child = Command::new(program)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| Error::InvalidInput(format!("launch failed: {error}")))?;
+        let mut attempt = 0;
+        let mut child = loop {
+            match Command::new(program)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(child) => break child,
+                // ETXTBSY: a script can be briefly open for writing by another
+                // process (e.g. a test writing a scripted engine). Retry
+                // instead of failing the game.
+                Err(error) if error.raw_os_error() == Some(26) && attempt < 20 => {
+                    attempt += 1;
+                    thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => {
+                    return Err(Error::InvalidInput(format!("launch failed: {error}")));
+                }
+            }
+        };
 
         let stdin = child
             .stdin

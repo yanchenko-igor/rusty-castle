@@ -14,17 +14,9 @@ use rusty_castle::application::tournament_runner::{GameSettings, play_game, run_
 /// progress through several legal moves.
 fn sequence_engine(moves: &[&str]) -> String {
     let list = moves.join(" ");
-    // One script per distinct move sequence, written once. Rewriting a file
-    // that another test is executing causes ETXTBSY.
-    let key: String = moves
-        .iter()
-        .map(|mv| mv.replace(['/', ' '], "_"))
-        .collect::<Vec<_>>()
-        .join("-");
-    let path = std::env::temp_dir().join(format!("rusty-castle-engine-{key}.sh"));
-    if path.exists() {
-        return path.to_string_lossy().into_owned();
-    }
+    // Each call writes its own script: a shared path can be opened for writing
+    // while another test is executing it, which fails with ETXTBSY.
+    let path = unique_script_path("sequence-engine");
     let script = format!(
         "#!/bin/sh\nmoves=\"{list}\"\nidx=0\nwhile read line; do\n  case \"$line\" in\n    go*)\n      set -- $moves\n      idx=$((idx+1))\n      eval \"mv=\\${{$idx}}\"\n      if [ -n \"$mv\" ]; then echo \"bestmove $mv\"; else echo \"bestmove 0000\"; fi\n      ;;\n    quit) exit 0 ;;\n  esac\ndone\n",
         list = list
@@ -38,6 +30,19 @@ fn sequence_engine(moves: &[&str]) -> String {
         std::fs::set_permissions(&path, perms).expect("chmod");
     }
     path.to_string_lossy().into_owned()
+}
+
+/// A fresh temp path for a scripted engine, unique per call.
+fn unique_script_path(tag: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "rusty-castle-{}-{}-{}.sh",
+        tag,
+        std::process::id(),
+        id
+    ))
 }
 
 fn settings(white: &str, black: &str) -> GameSettings {

@@ -30,19 +30,32 @@ fn settings(engine: &str) -> GameSettings {
 
 /// An engine that answers with a legal move for the side to move.
 fn alternating_engine() -> String {
-    let path = std::env::temp_dir().join("rusty-castle-run-engine.sh");
-    if !path.exists() {
-        let script = "#!/bin/sh\nfen=\"\"\nwhile read line; do\n  case \"$line\" in\n    position*) fen=\"$line\" ;;\n    go*)\n      case \"$fen\" in\n        *\" w \"*) echo \"bestmove e2e4\" ;;\n        *\" b \"*) echo \"bestmove e7e5\" ;;\n        *) echo \"bestmove 0000\" ;;\n      esac\n      ;;\n    quit) exit 0 ;;\n  esac\ndone\n";
-        std::fs::write(&path, script).expect("write");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&path).expect("meta").permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&path, perms).expect("chmod");
-        }
+    // Each call writes its own script: a shared path can be opened for writing
+    // while another test is executing it, which fails with ETXTBSY.
+    let path = unique_script_path("alternating-engine");
+    let script = "#!/bin/sh\nfen=\"\"\nwhile read line; do\n  case \"$line\" in\n    position*) fen=\"$line\" ;;\n    go*)\n      case \"$fen\" in\n        *\" w \"*) echo \"bestmove e2e4\" ;;\n        *\" b \"*) echo \"bestmove e7e5\" ;;\n        *) echo \"bestmove 0000\" ;;\n      esac\n      ;;\n    quit) exit 0 ;;\n  esac\ndone\n";
+    std::fs::write(&path, script).expect("write");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&path).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).expect("chmod");
     }
     path.to_string_lossy().into_owned()
+}
+
+/// A fresh temp path for a scripted engine, unique per call.
+fn unique_script_path(tag: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "rusty-castle-{}-{}-{}.sh",
+        tag,
+        std::process::id(),
+        id
+    ))
 }
 
 #[test]
