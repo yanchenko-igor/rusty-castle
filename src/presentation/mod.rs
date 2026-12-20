@@ -2534,7 +2534,6 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         };
         let status = gtk::Label::new(Some(default_text));
         status.set_xalign(0.0);
-        status.set_hexpand(true);
         if default_for_analysis || default_for_opponent {
             status.add_css_class("chip");
             status.add_css_class("chip-accent");
@@ -2546,9 +2545,12 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         depth.add_css_class("monospace");
         depth.add_css_class("dim-label");
         depth.add_css_class("preset-depth");
+        let spacer = gtk::Box::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
         let footer = gtk::Box::new(Orientation::Horizontal, 6);
         footer.append(&role);
         footer.append(&status);
+        footer.append(&spacer);
         footer.append(&depth);
 
         content.append(&name);
