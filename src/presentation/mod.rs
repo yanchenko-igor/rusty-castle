@@ -6,6 +6,7 @@
 
 pub mod board;
 pub mod helpers;
+pub mod messages;
 pub mod online;
 pub mod pieces;
 
@@ -561,6 +562,7 @@ struct App {
     online_ui: Rc<RefCell<Option<Rc<online::OnlineUi>>>>,
     online_panel: Rc<RefCell<Option<Rc<online::OnlinePanel>>>>,
     online_view: Rc<RefCell<Option<online::OnlineView>>>,
+    messages_ui: Rc<RefCell<Option<Rc<messages::MessagesUi>>>>,
     window: ApplicationWindow,
 }
 
@@ -1289,6 +1291,7 @@ fn build_ui(app: &Application) {
         online_ui: Rc::new(RefCell::new(None)),
         online_panel: Rc::new(RefCell::new(None)),
         online_view: Rc::new(RefCell::new(None)),
+        messages_ui: Rc::new(RefCell::new(None)),
         window: window.clone(),
     });
 
@@ -1399,6 +1402,8 @@ fn build_ui(app: &Application) {
     let engines_page = build_engines_screen(&app_state);
     let (identities_page, identities_ui) = online::build_identities_screen(&app_state);
     *app_state.online_ui.borrow_mut() = Some(identities_ui);
+    let (messages_page, messages_ui) = messages::build_messages_screen(&app_state);
+    *app_state.messages_ui.borrow_mut() = Some(messages_ui);
     let content_stack = gtk::Stack::new();
     content_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     content_stack.set_vhomogeneous(false);
@@ -1407,6 +1412,7 @@ fn build_ui(app: &Application) {
     content_stack.add_named(&board_page, Some("board"));
     content_stack.add_named(&engines_page, Some("engines"));
     content_stack.add_named(&identities_page, Some("identities"));
+    content_stack.add_named(&messages_page, Some("messages"));
 
     let move_strip = build_move_strip(&app_state);
     let view = gtk::Box::new(Orientation::Vertical, 0);
@@ -1437,6 +1443,7 @@ fn build_ui(app: &Application) {
         ("analyze", "Analyze", "edit-find-symbolic"),
         ("engines", "Engines", "preferences-system-symbolic"),
         ("identities", "Identities", "system-users-symbolic"),
+        ("messages", "Messages", "mail-message-new-symbolic"),
     ] {
         let button = gtk::ToggleButton::new();
         button.add_css_class("nav-button");
@@ -1476,6 +1483,7 @@ fn build_ui(app: &Application) {
                     "play" => "Board, clocks, and opponents",
                     "analyze" => "Engine review and game history",
                     "identities" => "Tailcat identity, contacts, and challenges",
+                    "messages" => "Chat with your online opponents",
                     _ => "Engine presets, purposes, and role defaults",
                 });
                 if name == "play" && online::has_active_game(&app) {
@@ -1490,6 +1498,11 @@ fn build_ui(app: &Application) {
                     "identities" => {
                         content_stack.set_visible_child_name("identities");
                         move_strip.set_visible(false);
+                    }
+                    "messages" => {
+                        content_stack.set_visible_child_name("messages");
+                        move_strip.set_visible(false);
+                        messages::refresh_messages_ui(&app);
                     }
                     _ => {
                         content_stack.set_visible_child_name("board");

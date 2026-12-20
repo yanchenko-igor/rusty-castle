@@ -5,9 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// Hard limit for one incoming protocol line.
 pub const MAX_LINE_BYTES: usize = 64 * 1024;
+/// Maximum chat text length accepted from a peer or typed locally.
+pub const MAX_CHAT_BYTES: usize = 2000;
 
 /// The two variants supported for online play in the first version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +97,10 @@ pub enum OnlineMessage {
         turn: String,
         running: bool,
     },
+    Chat {
+        id: Option<String>,
+        text: String,
+    },
     Resign {
         id: String,
     },
@@ -116,7 +122,7 @@ impl OnlineMessage {
 
     pub fn id(&self) -> Option<&str> {
         match self {
-            Self::Hello { .. } => None,
+            Self::Hello { .. } | Self::Chat { id: None, .. } => None,
             Self::Challenge { id, .. }
             | Self::Accept { id }
             | Self::Decline { id, .. }
@@ -127,6 +133,7 @@ impl OnlineMessage {
             | Self::ClockSync { id, .. }
             | Self::Resign { id }
             | Self::GameOver { id, .. } => Some(id),
+            Self::Chat { id: Some(id), .. } => Some(id),
         }
     }
 }
@@ -148,6 +155,17 @@ mod tests {
         let line = message.encode().expect("encode");
         assert!(!line.contains('\n'));
         assert_eq!(OnlineMessage::decode(&line).expect("decode"), message);
+    }
+
+    #[test]
+    fn chat_messages_round_trip() {
+        let message = OnlineMessage::Chat {
+            id: None,
+            text: "good game".to_owned(),
+        };
+        let line = message.encode().expect("encode");
+        assert_eq!(OnlineMessage::decode(&line).expect("decode"), message);
+        assert_eq!(message.id(), None);
     }
 
     #[test]
