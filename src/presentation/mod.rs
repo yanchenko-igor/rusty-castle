@@ -1154,11 +1154,13 @@ fn build_ui(app: &Application) {
     let status = gtk::Label::new(Some(&session.borrow().status_text()));
     status.set_xalign(0.0);
     status.set_selectable(true);
+    status.set_ellipsize(gtk::pango::EllipsizeMode::End);
     status.add_css_class("monospace");
     status.add_css_class("status-bar");
 
     let moves = ListBox::new();
     moves.set_selection_mode(gtk::SelectionMode::Single);
+    moves.add_css_class("moves-list");
 
     let entry = gtk::Entry::builder()
         .placeholder_text("Move (e2e4 or Nf3)")
@@ -1183,6 +1185,7 @@ fn build_ui(app: &Application) {
 
     let games_list = gtk::ListBox::new();
     games_list.set_selection_mode(gtk::SelectionMode::Single);
+    games_list.add_css_class("history-list");
 
     let review_view = ReviewView::new();
 
@@ -1399,11 +1402,13 @@ fn build_ui(app: &Application) {
     mode_header.append(&mode_hint);
 
     let board_page = board_and_panel(&app_state, &panel_stack);
-    let engines_page = build_engines_screen(&app_state);
+    let engines_page = scroll_page(&build_engines_screen(&app_state));
     let (identities_page, identities_ui) = online::build_identities_screen(&app_state);
     *app_state.online_ui.borrow_mut() = Some(identities_ui);
+    let identities_page = scroll_page(&identities_page);
     let (messages_page, messages_ui) = messages::build_messages_screen(&app_state);
     *app_state.messages_ui.borrow_mut() = Some(messages_ui);
+    let messages_page = scroll_page(&messages_page);
     let content_stack = gtk::Stack::new();
     content_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     content_stack.set_vhomogeneous(false);
@@ -1570,6 +1575,16 @@ fn build_ui(app: &Application) {
     app_state.window.present();
 }
 
+/// Wraps a full-page screen so tall content scrolls instead of forcing the
+/// window's minimum height.
+fn scroll_page(child: &impl IsA<gtk::Widget>) -> ScrolledWindow {
+    ScrolledWindow::builder()
+        .child(child)
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .build()
+}
+
 /// A board plus a context panel, the shape every mode shares.
 fn board_and_panel(app: &Rc<App>, panel: &impl IsA<gtk::Widget>) -> gtk::Box {
     let board_area = gtk::Box::new(Orientation::Vertical, 4);
@@ -1676,19 +1691,44 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
     opponent_row.append(&human);
     opponent_row.append(&computer);
     tab.append(&opponent_row);
+
+    let opponent_summary = gtk::Label::new(None);
+    opponent_summary.set_xalign(0.0);
+    opponent_summary.set_wrap(true);
+    opponent_summary.add_css_class("dim-label");
+    opponent_summary.add_css_class("preset-hint");
+    let summary_text = |app: &App| {
+        if !app.opponent_computer.get() {
+            return "Two humans share this board.".to_owned();
+        }
+        let presets = app.engine_presets.borrow().clone();
+        let defaults = app.engine_defaults.get();
+        match defaults.preset(&presets, EngineRole::Opponent) {
+            Some(preset) => format!("Engine: {} · depth {}", preset.name, preset.settings.depth),
+            None => "No opponent engine yet — add one on the Engines page.".to_owned(),
+        }
+    };
+    opponent_summary.set_text(&summary_text(app));
+    tab.append(&opponent_summary);
     {
         let app = app.clone();
+        let summary = opponent_summary.clone();
+        let text = summary_text;
         human.connect_toggled(move |button| {
             if button.is_active() {
                 app.opponent_computer.set(false);
+                summary.set_text(&text(&app));
             }
         });
     }
     {
         let app = app.clone();
+        let summary = opponent_summary.clone();
+        let text = summary_text;
         computer.connect_toggled(move |button| {
             if button.is_active() {
                 app.opponent_computer.set(true);
+                summary.set_text(&text(&app));
             }
         });
     }
@@ -1789,6 +1829,7 @@ fn build_game_tab(app: &Rc<App>) -> gtk::Box {
     let start = gtk::Button::with_label("Start game");
     start.add_css_class("primary");
     start.set_hexpand(true);
+    start.set_margin_top(4);
     tab.append(&start);
     {
         let app = app.clone();
@@ -2287,6 +2328,7 @@ fn build_analyze_panel(app: &Rc<App>) -> gtk::Box {
     }
 
     // Import and export live here, not on the main surface.
+    panel.append(&gtk::Separator::new(Orientation::Horizontal));
     let file_row = gtk::Box::new(Orientation::Horizontal, 6);
     let open_button = gtk::Button::with_label("Open PGN");
     let save_button = gtk::Button::with_label("Save PGN");
@@ -2474,7 +2516,7 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         command.add_css_class("dim-label");
 
         let role = gtk::Label::new(Some(&preset.purpose.label().to_uppercase()));
-        role.add_css_class("eyebrow");
+        role.add_css_class("chip");
 
         let default_for_analysis = defaults.analysis == Some(index);
         let default_for_opponent = defaults.opponent == Some(index);
@@ -2492,18 +2534,23 @@ fn rebuild_preset_list(app: &Rc<App>, screen: &Rc<EngineScreen>) {
         };
         let status = gtk::Label::new(Some(default_text));
         status.set_xalign(0.0);
-        status.set_hexpand(true);
         if default_for_analysis || default_for_opponent {
-            status.add_css_class("eyebrow");
+            status.add_css_class("chip");
+            status.add_css_class("chip-accent");
         } else {
             status.add_css_class("dim-label");
+            status.add_css_class("preset-hint");
         }
         let depth = gtk::Label::new(Some(&format!("depth {}", preset.settings.depth)));
         depth.add_css_class("monospace");
         depth.add_css_class("dim-label");
+        depth.add_css_class("preset-depth");
+        let spacer = gtk::Box::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
         let footer = gtk::Box::new(Orientation::Horizontal, 6);
         footer.append(&role);
         footer.append(&status);
+        footer.append(&spacer);
         footer.append(&depth);
 
         content.append(&name);
@@ -2825,6 +2872,7 @@ fn build_move_strip(app: &Rc<App>) -> gtk::Box {
     strip.set_margin_start(20);
     strip.set_margin_end(20);
     strip.set_margin_bottom(16);
+    strip.set_valign(gtk::Align::Start);
 
     let nav = gtk::Box::new(Orientation::Horizontal, 4);
     for (icon, tooltip, action) in [
@@ -2933,7 +2981,9 @@ fn build_move_strip(app: &Rc<App>) -> gtk::Box {
 
     let scroll = ScrolledWindow::builder()
         .child(&app.moves)
-        .min_content_height(84)
+        .min_content_height(56)
+        .max_content_height(120)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
         .build();
     strip.append(&scroll);
 
@@ -3803,6 +3853,17 @@ fn rebuild_games_list(
         list.remove(&child);
     }
     // Newest first: the game just played is the one most likely wanted.
+    if history.is_empty() {
+        let empty = gtk::Label::new(Some(
+            "No saved games yet.\nFinished games appear here for review.",
+        ));
+        empty.set_wrap(true);
+        empty.set_xalign(0.0);
+        empty.set_margin_top(12);
+        empty.set_margin_bottom(12);
+        empty.add_css_class("dim-label");
+        list.append(&empty);
+    }
     for entry in history.newest_first() {
         let row = gtk::Label::new(Some(&entry.label()));
         row.set_xalign(0.0);
