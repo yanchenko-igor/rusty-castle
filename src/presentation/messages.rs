@@ -15,6 +15,7 @@ pub struct MessagesUi {
     conversations_list: gtk::ListBox,
     messages_list: gtk::ListBox,
     messages_scroll: ScrolledWindow,
+    empty_state: gtk::Label,
     empty_label: gtk::Label,
     peer_title: gtk::Label,
     peer_address: gtk::Label,
@@ -22,6 +23,7 @@ pub struct MessagesUi {
     composer: gtk::Entry,
     send: gtk::Button,
     clear: gtk::Button,
+    composer_row: gtk::Box,
 }
 
 fn format_time(unix_seconds: u64) -> String {
@@ -83,9 +85,23 @@ pub(super) fn build_messages_screen(app: &Rc<App>) -> (gtk::Box, Rc<MessagesUi>)
         .min_content_height(200)
         .build();
     right.append(&messages_scroll);
+    let empty_state = gtk::Label::new(Some(
+        "Select a conversation to start chatting with your opponent.",
+    ));
+    empty_state.set_halign(gtk::Align::Center);
+    empty_state.set_valign(gtk::Align::Center);
+    empty_state.set_vexpand(true);
+    empty_state.set_wrap(true);
+    empty_state.add_css_class("dim-label");
+    empty_state.add_css_class("messages-empty");
+    right.append(&empty_state);
+
     let empty_label = gtk::Label::new(Some("No messages yet."));
-    empty_label.set_xalign(0.0);
+    empty_label.set_halign(gtk::Align::Center);
+    empty_label.set_valign(gtk::Align::Center);
+    empty_label.set_vexpand(true);
     empty_label.add_css_class("dim-label");
+    empty_label.add_css_class("messages-empty");
     right.append(&empty_label);
 
     let composer_row = gtk::Box::new(Orientation::Horizontal, 8);
@@ -99,6 +115,7 @@ pub(super) fn build_messages_screen(app: &Rc<App>) -> (gtk::Box, Rc<MessagesUi>)
     composer_row.append(&send);
     right.append(&composer_row);
     let clear = gtk::Button::with_label("Clear conversation");
+    clear.add_css_class("destructive-flat");
     right.append(&clear);
 
     root.append(&left);
@@ -109,6 +126,7 @@ pub(super) fn build_messages_screen(app: &Rc<App>) -> (gtk::Box, Rc<MessagesUi>)
         conversations_list,
         messages_list,
         messages_scroll,
+        empty_state,
         empty_label,
         peer_title,
         peer_address,
@@ -116,6 +134,7 @@ pub(super) fn build_messages_screen(app: &Rc<App>) -> (gtk::Box, Rc<MessagesUi>)
         composer,
         send,
         clear,
+        composer_row,
     });
 
     {
@@ -186,6 +205,15 @@ fn refresh_messages_ui_with(app: &Rc<App>, ui: &Rc<MessagesUi>) {
         row.set_child(Some(&content));
         ui.conversations_list.append(&row);
     }
+    if peers.is_empty() {
+        let empty = gtk::Label::new(Some("No conversations yet."));
+        empty.set_wrap(true);
+        empty.set_xalign(0.0);
+        empty.set_margin_top(10);
+        empty.set_margin_bottom(10);
+        empty.add_css_class("dim-label");
+        ui.conversations_list.append(&empty);
+    }
     let current = ui
         .conversations_list
         .selected_row()
@@ -209,9 +237,16 @@ fn refresh_messages_ui_with(app: &Rc<App>, ui: &Rc<MessagesUi>) {
     for message in &messages {
         ui.messages_list.append(&message_row(message));
     }
+    if !messages.is_empty() {
+        let adjustment = ui.messages_scroll.vadjustment();
+        gtk::glib::idle_add_local_once(move || {
+            adjustment.set_value(adjustment.upper() - adjustment.page_size());
+        });
+    }
     ui.empty_label
         .set_visible(messages.is_empty() && selected.is_some());
     ui.messages_scroll.set_visible(selected.is_some());
+    ui.empty_state.set_visible(selected.is_none());
 
     match selected {
         Some(ref address) => {
@@ -229,6 +264,8 @@ fn refresh_messages_ui_with(app: &Rc<App>, ui: &Rc<MessagesUi>) {
             } else {
                 "Go online on the Identities screen to chat."
             });
+            ui.composer_row.set_visible(true);
+            ui.clear.set_visible(true);
             ui.composer.set_sensitive(true);
             ui.send.set_sensitive(true);
             ui.clear.set_sensitive(true);
@@ -238,6 +275,8 @@ fn refresh_messages_ui_with(app: &Rc<App>, ui: &Rc<MessagesUi>) {
             ui.peer_address.set_text("");
             ui.peer_status
                 .set_text("Go online on the Identities screen, then pick a contact to message.");
+            ui.composer_row.set_visible(false);
+            ui.clear.set_visible(false);
             ui.composer.set_sensitive(false);
             ui.send.set_sensitive(false);
             ui.clear.set_sensitive(false);

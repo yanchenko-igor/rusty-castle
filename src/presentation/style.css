@@ -527,3 +527,107 @@ tooltip {
 .chat-time {
   font-size: 11px;
 }
+
+/* Chips and badges ------------------------------------------------------ */
+
+.chip {
+  background-color: #23272c;
+  border: 1px solid #3e444c;
+  border-radius: 999px;
+  color: #b8bec5;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 8px;
+}
+
+.chip-accent {
+  background-color: rgba(224, 162, 58, 0.16);
+  border-color: #e0a23a;
+  color: #e0a23a;
+}
+
+.preset-hint {
+  font-size: 11px;
+}
+
+.preset-depth {
+  font-size: 11px;
+}
+
+/* Move list: a quiet transcript, not a set of buttons ------------------- */
+
+.moves-list > row {
+  min-height: 20px;
+  padding: 1px 8px;
+}
+
+.moves-list > row:selected,
+.moves-list > row:selected:hover,
+.moves-list row:selected,
+.moves-list row:selected:hover {
+  background-color: transparent;
+  background-image: none;
+  color: #e0a23a;
+}
+
+.moves-list > row:selected label,
+.moves-list row:selected label {
+  color: #e0a23a;
+  font-weight: 600;
+}
+
+/* Empty states ---------------------------------------------------------- */
+
+.history-list > row {
+  min-height: 26px;
+}
+
+/* Disabled primary buttons read as neutral, not brown ------------------- */
+
+button.primary:disabled {
+  background-color: #23272c;
+  border-color: #3e444c;
+  color: #8d949c;
+  opacity: 1;
+}
+
+entry:disabled {
+  opacity: 0.6;
+}
+
+/* Separators sit quietly inside cards ----------------------------------- */
+
+.panel-card separator {
+  margin-top: 4px;
+  margin-bottom: 2px;
+}
+
+/* Messages ------------------------------------------------------------- */
+
+.messages-empty {
+  color: #8d949c;
+  font-size: 13px;
+}
+
+.icon-button {
+  min-height: 28px;
+  min-width: 30px;
+  padding: 2px 6px;
+}
+
+.destructive-flat {
+  background-color: transparent;
+  border-color: transparent;
+  color: #e07a7a;
+}
+
+.destructive-flat:hover {
+  background-color: rgba(224, 122, 122, 0.12);
+  border-color: rgba(224, 122, 122, 0.4);
+}
+
+.destructive-flat:disabled {
+  color: #8d949c;
+  background-color: transparent;
+}

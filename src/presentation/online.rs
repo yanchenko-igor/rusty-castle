@@ -245,6 +245,8 @@ pub struct OnlineUi {
     challenge_button: gtk::Button,
     delete_contact: gtk::Button,
     settings_label: gtk::Label,
+    contact_detail: gtk::Box,
+    contact_empty: gtk::Label,
 }
 
 pub struct OnlinePanel {
@@ -665,6 +667,7 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
     address_row.append(&address);
     let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
     copy.set_tooltip_text(Some("Copy full tailcat address"));
+    copy.add_css_class("icon-button");
     address_row.append(&copy);
     left.append(&address_row);
     let identity_row = gtk::Box::new(Orientation::Horizontal, 6);
@@ -711,11 +714,12 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
 
     let contacts_list = gtk::ListBox::new();
     contacts_list.set_selection_mode(gtk::SelectionMode::Single);
+    contacts_list.add_css_class("contact-list");
     let contacts_scroll = ScrolledWindow::builder()
         .child(&contacts_list)
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .min_content_height(70)
+        .min_content_height(104)
+        .max_content_height(240)
         .build();
     left.append(&contacts_scroll);
 
@@ -724,10 +728,14 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
     let challenges_scroll = ScrolledWindow::builder()
         .child(&challenges_box)
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .min_content_height(90)
+        .propagate_natural_height(true)
+        .min_content_height(40)
+        .max_content_height(220)
         .build();
     left.append(&challenges_scroll);
+    let spacer = gtk::Box::new(Orientation::Vertical, 0);
+    spacer.set_vexpand(true);
+    left.append(&spacer);
 
     let right = gtk::Box::new(Orientation::Vertical, 10);
     right.add_css_class("panel-card");
@@ -738,32 +746,47 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
     contact_title.add_css_class("preset-name");
     contact_title.set_sensitive(false);
     right.append(&contact_title);
+    let contact_empty = gtk::Label::new(Some(
+        "Select a contact to see their address and send a challenge.",
+    ));
+    contact_empty.set_xalign(0.0);
+    contact_empty.set_wrap(true);
+    contact_empty.add_css_class("dim-label");
+    right.append(&contact_empty);
+
+    let contact_detail = gtk::Box::new(Orientation::Vertical, 10);
     let contact_address_row = gtk::Box::new(Orientation::Horizontal, 6);
     let contact_address_label = gtk::Label::new(None);
     contact_address_label.set_xalign(0.0);
     contact_address_label.set_hexpand(true);
+    contact_address_label.set_valign(gtk::Align::Center);
     contact_address_label.add_css_class("monospace");
+    contact_address_label.add_css_class("dim-label");
     contact_address_row.append(&contact_address_label);
     let contact_copy = gtk::Button::from_icon_name("edit-copy-symbolic");
     contact_copy.set_tooltip_text(Some("Copy full tailcat address"));
+    contact_copy.add_css_class("icon-button");
     contact_address_row.append(&contact_copy);
-    right.append(&contact_address_row);
+    contact_detail.append(&contact_address_row);
     let challenge_button = gtk::Button::with_label("Challenge");
     challenge_button.add_css_class("primary");
-    right.append(&challenge_button);
-    let delete_contact = gtk::Button::with_label("Delete contact");
-    right.append(&delete_contact);
+    contact_detail.append(&challenge_button);
     let settings_label = gtk::Label::new(None);
     settings_label.set_xalign(0.0);
     settings_label.set_wrap(true);
     settings_label.add_css_class("dim-label");
-    right.append(&settings_label);
+    contact_detail.append(&settings_label);
+    let delete_contact = gtk::Button::with_label("Delete contact");
+    delete_contact.add_css_class("destructive-flat");
+    contact_detail.append(&delete_contact);
+    right.append(&contact_detail);
     let right_hint = gtk::Label::new(Some(
         "Online games use the variant, time control, and side selected on the Play tab.",
     ));
     right_hint.set_xalign(0.0);
     right_hint.set_wrap(true);
     right_hint.add_css_class("dim-label");
+    right_hint.set_margin_top(6);
     right.append(&right_hint);
 
     let left_scroll = ScrolledWindow::builder()
@@ -797,6 +820,8 @@ pub(super) fn build_identities_screen(app: &Rc<App>) -> (gtk::Box, Rc<OnlineUi>)
         challenge_button,
         delete_contact,
         settings_label,
+        contact_detail,
+        contact_empty,
     });
 
     {
@@ -1096,6 +1121,17 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
         row.set_child(Some(&content));
         ui.contacts_list.append(&row);
     }
+    if contacts.is_empty() {
+        let empty = gtk::Label::new(Some(
+            "No contacts yet. Add a tailcat address above to challenge someone.",
+        ));
+        empty.set_wrap(true);
+        empty.set_xalign(0.0);
+        empty.set_margin_top(10);
+        empty.set_margin_bottom(10);
+        empty.add_css_class("dim-label");
+        ui.contacts_list.append(&empty);
+    }
     let selected = selected.filter(|index| *index < contacts.len());
     let current = ui
         .contacts_list
@@ -1120,6 +1156,8 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
             .set_text(&middle_address(&contact.address));
         ui.contact_copy.set_sensitive(true);
         let variant = online_variant_for_app(app);
+        ui.contact_detail.set_visible(true);
+        ui.contact_empty.set_visible(false);
         ui.challenge_button.set_sensitive(
             tailcat_version.is_some()
                 && identity.is_some()
@@ -1152,8 +1190,9 @@ fn refresh_online_ui_with(app: &Rc<App>, ui: &OnlineUi) {
         ui.contact_copy.set_sensitive(false);
         ui.challenge_button.set_sensitive(false);
         ui.delete_contact.set_sensitive(false);
-        ui.settings_label
-            .set_text("Add a contact or select one from the list.");
+        ui.contact_detail.set_visible(false);
+        ui.contact_empty.set_visible(true);
+        ui.settings_label.set_text("");
     }
 
     while let Some(child) = ui.challenges_box.first_child() {
